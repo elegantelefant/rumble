@@ -63,18 +63,18 @@ Wait for the download to finish (~2 GB). You can close the terminal when done.
 
 ## Step 3: Install Elefant Rumble
 
-Download the installer for your platform from the link you were sent.
+Download the installer for your platform from the [Releases page](https://github.com/elegantelefant/rumble/releases).
 
 ### macOS
 1. Open the `.dmg` file
 2. Drag **Elefant - Rumble** into your **Applications** folder
 3. Open the app from Applications
 
-**If macOS says the app can't be opened:**
-This happens because the app isn't signed with Apple yet (coming in a future release).
-1. Right-click (or Control-click) on **Elefant - Rumble** in Applications
-2. Click **Open** from the menu
-3. In the dialog that appears, click **Open** again
+**If macOS says it could not verify the app:**
+This preview is not signed by Apple yet.
+1. Open **Elefant - Rumble** once. When macOS says it could not verify the app, click **Done**.
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to Elefant - Rumble. The button stays there for about an hour after you try to open the app.
+3. Click **Open Anyway** in the dialog that follows, and enter your Mac login password.
 
 You only need to do this once.
 
@@ -83,21 +83,22 @@ You only need to do this once.
 2. Follow the prompts — the app installs to your Programs folder
 3. Open **Elefant - Rumble** from the Start menu
 
-**If Windows Defender shows a warning:**
-Click "More info" then "Run anyway". This happens because the app isn't code-signed yet.
+**If Windows says "Windows protected your PC":**
+Click **More info**, then **Run anyway**. SmartScreen shows this because the preview is not code-signed yet.
 
 ### Linux
 
 **Ubuntu/Debian (.deb):**
 ```
-sudo dpkg -i elefant-rumble_0.1.0_amd64.deb
+sudo dpkg -i Elefant.-.Rumble_<version>_amd64.deb
 ```
 
 **AppImage (any distro):**
 ```
-chmod +x Elefant-Rumble_0.1.0_amd64.AppImage
-./Elefant-Rumble_0.1.0_amd64.AppImage
+chmod +x Elefant.-.Rumble_<version>_amd64.AppImage
+./Elefant.-.Rumble_<version>_amd64.AppImage
 ```
+(<version> is the number on the release you downloaded.)
 
 ---
 
@@ -171,8 +172,8 @@ Configure AI providers, manage templates, and adjust how the app looks and feels
 | What's happening | What to do |
 |---|---|
 | App says "sidecar not running" | Make sure Ollama is running (check for the llama icon in your menu bar / system tray) |
-| App won't open (macOS) | Right-click the app → Open → click Open in the dialog |
-| App won't open (Windows) | Click "More info" → "Run anyway" on the Defender warning |
+| App won't open (macOS) | Open it once, then System Settings → Privacy & Security → Open Anyway |
+| App won't open (Windows) | On the SmartScreen warning, click "More info" → "Run anyway" |
 | No models show up | Open a terminal and run `ollama pull llama3.2` |
 | Responses are very slow | Normal for the first message. If it stays slow, try a smaller model: `ollama pull llama3.2:1b` |
 | App crashes on launch | Restart your computer and try again. If it persists, check system logs for errors mentioning "elefant" |
