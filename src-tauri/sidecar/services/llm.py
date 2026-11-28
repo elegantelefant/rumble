@@ -9,7 +9,13 @@ from collections.abc import AsyncIterator
 import httpx
 from openai import AsyncOpenAI, omit
 from pydantic_ai import Agent
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import DEFAULT_HTTP_TIMEOUT, cached_async_http_client
 from pydantic_ai.models.openai import OpenAIModel
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -23,6 +29,8 @@ OPENAI_API_BASE_URL = "https://api.openai.com/v1"
 
 # Connect timeout for the Ollama client, matching pydantic-ai's default.
 LLM_CONNECT_TIMEOUT_S = 5
+
+DRAFT_MAX_OUTPUT_TOKENS = 2048
 
 # Drops the headers the openai SDK would otherwise fill from OPENAI_ORG_ID / OPENAI_PROJECT_ID.
 _NO_ENV_HEADERS = {"OpenAI-Organization": omit, "OpenAI-Project": omit}
@@ -137,8 +145,18 @@ async def run_single_turn(
     system_prompt: str,
     model_name: str | None = None,
     api_key: str | None = None,
+    *,
+    max_output_tokens: int | None = None,
 ) -> str:
     """Run a single-turn LLM call and return raw text. For stateless endpoints."""
     agent = await _build_agent(system_prompt, model_name, api_key)
-    result = await agent.run(user_text)
+    local_cap = max_output_tokens if mode.current_mode() == "ollama" else None
+    # Ollama obeys max_tokens, not the SDK's max_completion_tokens mapping.
+    settings = {"extra_body": {"max_tokens": local_cap}} if local_cap is not None else None
+    result = await agent.run(user_text, model_settings=settings)
+    if local_cap is not None and result.response.finish_reason == "length":
+        logger.warning("Draft output cap hit: model=%s cap=%s", agent.model.model_name, local_cap)
+        raise ValueError(
+            "This draft ran too long and was stopped. Try again, or choose another model in Settings."
+        )
     return result.output

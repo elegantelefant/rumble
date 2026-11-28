@@ -74,7 +74,9 @@ async def _run_draft(request: DraftRequest) -> dict:
     # not retried indefinitely, since a model that omits it once tends to
     # omit it again, and the job should still resolve.
     fields = request.fields or []
-    raw = await llm.run_single_turn(user_text, prompts.DRAFT, model_name=request.model or None)
+    raw = await llm.run_single_turn(
+        user_text, prompts.DRAFT, model_name=request.model or None, max_output_tokens=llm.DRAFT_MAX_OUTPUT_TOKENS
+    )
     draft, _ = draft_substitution.apply(raw, fields)
     missing_keys: list[str] = []
 
@@ -90,7 +92,10 @@ async def _run_draft(request: DraftRequest) -> dict:
             # content (an employee's name, a client's address), and a log
             # line is not where that belongs.
             logger.warning("Draft retry: missing field(s) %s after substitution", missing_keys)
-            retry_raw = await llm.run_single_turn(user_text, prompts.DRAFT, model_name=request.model or None)
+            retry_raw = await llm.run_single_turn(
+                user_text, prompts.DRAFT, model_name=request.model or None,
+                max_output_tokens=llm.DRAFT_MAX_OUTPUT_TOKENS,
+            )
             retry_draft, _ = draft_substitution.apply(retry_raw, fields)
             retry_missing = [
                 key for key, present in draft_substitution.all_present(retry_draft, fields).items() if not present

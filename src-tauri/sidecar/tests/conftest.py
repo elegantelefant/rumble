@@ -72,7 +72,7 @@ async def _fake_stream_message(messages, system_prompt=None, model_name=None, ap
         yield word + " "
 
 
-def _fake_run_single_turn(user_text, system_prompt, model_name=None, api_key=None):
+def _fake_run_single_turn(user_text, system_prompt, model_name=None, api_key=None, *, max_output_tokens=None):
     """Return canned JSON for stateless AI endpoints, keyed on system_prompt keywords."""
     if "clarif" in system_prompt.lower():
         return json.dumps({"clarified_ask": f"Clarified: {user_text}", "questions": ["What jurisdiction?"]})
@@ -112,8 +112,11 @@ class RecordingServer:
         class _Handler(BaseHTTPRequestHandler):
             def _answer(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(length)
-                server.requests.append({"method": self.command, "path": self.path, "headers": dict(self.headers)})
+                raw = self.rfile.read(length)
+                server.requests.append({
+                    "method": self.command, "path": self.path, "headers": dict(self.headers),
+                    "body": json.loads(raw) if raw else None,
+                })
                 body = server.responses.get(self.path)
                 payload = json.dumps(body if body is not None else {"error": "not found"}).encode()
                 self.send_response(200 if body is not None else 404)
