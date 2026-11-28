@@ -118,6 +118,7 @@ const secrets = ref<SecretRecord[]>([]);
 // v1 ships Ollama-only: BYOK is selectable in dev builds, shown unavailable in
 // packaged ones. Flip this to offer BYOK in the packaged app.
 const BYOK_SELECTABLE = import.meta.env.DEV;
+const UPDATES_PUBLISHED = import.meta.env.VITE_UPDATES_PUBLISHED === "true";
 const UNAVAILABLE = "Not available in this version.";
 // Premium waits on its cloud endpoint (#60); until then one quiet line and a link, never a selectable mode.
 const PREMIUM_LATER = "Coming later with the Business and Enterprise plans.";
@@ -437,7 +438,7 @@ const selectedProviderDetails = computed(() =>
       </button>
     </div>
 
-    <section class="card space-y-2" aria-label="App updates">
+    <section v-if="UPDATES_PUBLISHED" class="card space-y-2" aria-label="App updates">
       <p class="text-sm">Updates are checked only when you ask. Installing downloads a signed update.</p>
       <p role="status">{{ updateStatus }}</p>
       <button class="btn-secondary" type="button" :disabled="updating" @click="checkOrInstallUpdate">
