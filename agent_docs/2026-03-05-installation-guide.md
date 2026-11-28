@@ -33,12 +33,12 @@ ollama pull llama3.2
 
 ### Platform-specific notes
 
-**macOS Gatekeeper:** Right-click → Open, then click Open in the dialog. Or run:
+**macOS Gatekeeper:** Open the app once, then System Settings → Privacy & Security → Open Anyway, and confirm with your login password. Or run:
 ```bash
 xattr -cr "/Applications/Elefant - Rumble.app"
 ```
 
-**Windows Defender:** Click "More info" → "Run anyway" on the SmartScreen warning.
+**Windows SmartScreen:** Click "More info" → "Run anyway" on the SmartScreen warning.
 
 **Linux AppImage:** If the app doesn't launch, install FUSE:
 ```bash
