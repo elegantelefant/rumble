@@ -59,7 +59,7 @@ const folderTemplateNames = ref<string[]>([]);
 const folderNotice = ref("");
 const templates = computed<TemplateOption[]>(() => [
   ...builtInTemplates,
-  ...folderTemplateNames.value.map((fileName) => ({ id: `folder:${fileName}`, name: fileName, fileName })),
+  ...folderTemplateNames.value.map((fileName) => ({ id: `folder:${fileName}`, name: fileName.replace(/\.[^.]+$/, ""), fileName })),
 ]);
 
 onMounted(async () => {

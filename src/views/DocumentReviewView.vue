@@ -9,6 +9,7 @@ import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
 import type { ChatMessage } from "../types/chat";
 import { generateId, formatTimestamp } from "../utils/ids";
+import { formatSize } from "../utils";
 import type { ReviewResponse } from "../api/models/reviewResponse";
 import type { ReviewIssue } from "../api/models/reviewIssue";
 import type { ReviewIssueKind } from "../api/models/reviewIssueKind";
@@ -96,7 +97,7 @@ async function registerFile(file: File, isSample = false) {
   const details: UploadedFile = {
     id,
     name: file.name,
-    size: +(file.size / (1024 * 1024)).toFixed(2),
+    size: file.size,
     lastReviewedAt: new Date().toISOString(),
     prompt: customPrompt.value.trim() || undefined,
     isSample,
@@ -467,7 +468,7 @@ const workflowSteps = [
               >
                 <div class="flex items-center justify-between">
                   <span class="text-sm font-semibold text-[var(--primary-800)]">{{ session.file.name }}</span>
-                  <span class="text-xs text-[var(--primary-500)]">{{ session.file.size }} MB</span>
+                  <span class="text-xs text-[var(--primary-500)]">{{ formatSize(session.file.size) }}</span>
                 </div>
                 <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--primary-500)]">
                   <span
@@ -526,7 +527,7 @@ const workflowSteps = [
                 Sample document — synthetic NDA with fictional parties.
               </p>
               <p class="text-xs text-[var(--primary-500)]">
-                {{ activeSession.file.size }} MB • Session since {{ new Date(activeSession.file.lastReviewedAt).toLocaleDateString() }}
+                {{ formatSize(activeSession.file.size) }} • Session since {{ new Date(activeSession.file.lastReviewedAt).toLocaleDateString() }}
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-3">
