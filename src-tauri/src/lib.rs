@@ -780,7 +780,10 @@ fn resolve_database_key(
             store(&key)?;
             Ok(key)
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => {
+            log::error!("[keychain] failed to read database key: {}", e);
+            Err(DB_KEY_UNREADABLE_MESSAGE.into())
+        }
     }
 }
 
@@ -1200,6 +1203,8 @@ const SIDECAR_PIDFILE_MISSING_MESSAGE: &str = "Another Rumble instance may be us
 const DB_KEY_MISSING_MESSAGE: &str = "Rumble can't open your saved chats and reviews: their encryption key \
      is missing from the system keychain. Restore the keychain from a backup, or delete your local data \
      in Settings to start again.";
+const DB_KEY_UNREADABLE_MESSAGE: &str = "Rumble couldn't read its encryption key from the keychain. \
+     Quit and reopen Rumble, and click Always Allow if macOS asks. Settings → Open logs folder has the details.";
 /// The first bytes of an unencrypted SQLite database (an encrypted one's are random).
 const PLAINTEXT_SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const SIDECAR_UNHEALTHY_MESSAGE: &str =
@@ -3596,6 +3601,33 @@ mod tests {
         std::fs::write(dir.path().join(DB_MAIN_FILE), [0x5a; 4096]).unwrap();
         let result = resolve_database_key(Ok(STORED_KEY.to_string()), dir.path(), |_| panic!("stored a key"));
         assert_eq!(result.unwrap(), STORED_KEY);
+    }
+
+    #[test]
+    fn keychain_read_failure_platform_failure_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = resolve_database_key(
+            Err(keyring::Error::PlatformFailure(Box::new(std::io::Error::other("User canceled the operation")))),
+            dir.path(),
+            |_| panic!("stored a key"),
+        );
+        assert_eq!(result, Err(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+        assert_eq!(
+            DB_KEY_UNREADABLE_MESSAGE,
+            "Rumble couldn't read its encryption key from the keychain. Quit and reopen Rumble, \
+             and click Always Allow if macOS asks. Settings → Open logs folder has the details."
+        );
+    }
+
+    #[test]
+    fn keychain_read_failure_no_storage_access_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = resolve_database_key(
+            Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other("keychain access denied")))),
+            dir.path(),
+            |_| panic!("stored a key"),
+        );
+        assert_eq!(result, Err(DB_KEY_UNREADABLE_MESSAGE.to_string()));
     }
 
     #[tokio::test]
