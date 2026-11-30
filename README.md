@@ -91,13 +91,14 @@ cd ../..
 pnpm tauri build
 ```
 
-The macOS installer is `src-tauri/target/release/bundle/dmg/Elefant - Rumble_0.1.0_aarch64.dmg`.
+The macOS installer is `src-tauri/target/release/bundle/dmg/Elefant - Rumble_<version>_aarch64.dmg`, where `<version>` is the version in `package.json`.
+If `pnpm tauri build` stops at `bundle_dmg.sh`, the `.app` is already built. Rerun with `CI=true pnpm tauri build` to skip the Finder window layout step.
 Builds are unsigned; signing and notarization are tracked in #102.
 
 Or push a version tag to build all platforms via GitHub Actions:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v<version> && git push origin v<version>
 ```
 
 ### Tests
