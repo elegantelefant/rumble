@@ -36,8 +36,8 @@ function mountReview() {
   })
 }
 
-async function uploadFile(wrapper: ReturnType<typeof mountReview>) {
-  const file = new File(["clause one"], "contract.txt", { type: "text/plain" })
+async function uploadFile(wrapper: ReturnType<typeof mountReview>, content = "clause one") {
+  const file = new File([content], "contract.txt", { type: "text/plain" })
   const input = wrapper.find('input[type="file"]')
   Object.defineProperty(input.element, "files", { value: [file], configurable: true })
   await input.trigger("change")
@@ -50,6 +50,20 @@ beforeEach(() => {
 })
 
 describe("DocumentReviewView initial review", () => {
+  it("shows a 10 byte upload as 10.0 B in the session list and header", async () => {
+    vi.mocked(createReviewJob).mockResolvedValue({ job_id: "job-1" } as never)
+    vi.mocked(waitForJob).mockReturnValue(new Promise(() => {}))
+
+    const wrapper = mountReview()
+    await uploadFile(wrapper, "0123456789")
+
+    const sessionButton = wrapper.findAll("button").find((button) => button.text().includes("contract.txt"))
+    expect(sessionButton?.text()).toContain("10.0 B")
+    const sessionHeader = wrapper.findAll("header").find((header) => header.text().includes("contract.txt"))
+    expect(sessionHeader?.text()).toContain("10.0 B")
+    wrapper.unmount()
+  })
+
   it("triggers exactly one review job on upload", async () => {
     vi.mocked(createReviewJob).mockResolvedValue({ job_id: "job-1" } as never)
     vi.mocked(waitForJob).mockResolvedValue({

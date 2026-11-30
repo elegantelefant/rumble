@@ -372,7 +372,7 @@ describe("DocumentDraftView templates folder", () => {
   async function generateFromFolderTemplate() {
     const wrapper = mountDraft()
     await flushPromises()
-    await wrapper.findAll("aside button").find((b) => b.text() === "Firm NDA.docx")!.trigger("click")
+    await wrapper.findAll("aside button").find((b) => b.text() === "Firm NDA")!.trigger("click")
     await wrapper.find("button.btn-primary").trigger("click")
     await flushPromises()
     return wrapper
@@ -386,7 +386,7 @@ describe("DocumentDraftView templates folder", () => {
       "Employment Agreement",
       "Non-Disclosure Agreement",
       "Service Contract",
-      "Firm NDA.docx",
+      "Firm NDA",
       "Browse Local Templates...",
     ])
   })
