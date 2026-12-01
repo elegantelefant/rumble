@@ -278,7 +278,7 @@ async function exportDraft(format: "word" | "pdf") {
           Still working, about {{ Math.floor(elapsedMs / 60_000) }} min so far.
         </p>
 
-        <div v-if="draftWarnings.length" class="rounded-md border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-800">
+        <div v-if="draftWarnings.length" class="rounded-md border border-[color:color-mix(in_srgb,var(--warning)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--warning)_5%,transparent)] p-3 text-sm text-[var(--warning)]">
           <p class="font-medium">Warnings:</p>
           <ul class="mt-1 list-inside list-disc">
             <li v-for="(w, i) in draftWarnings" :key="i">{{ w }}</li>

@@ -393,7 +393,7 @@ const workflowSteps = [
         <button class="btn-secondary text-xs" type="button" @click="showApiDocs = false">Hide</button>
       </header>
       <ul class="space-y-2">
-        <li v-for="doc in backendRegistry" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-white p-3">
+        <li v-for="doc in backendRegistry" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-[var(--card)] p-3">
           <div class="text-sm font-semibold text-[var(--primary-800)]">{{ doc.command }}</div>
           <p class="mt-1 font-medium text-[var(--primary-700)]">{{ doc.description }}</p>
           <pre class="mt-2 overflow-auto rounded bg-[var(--primary-100)] p-2 text-[10px]">{{ JSON.stringify(doc.expectedPayload, null, 2) }}</pre>
@@ -413,7 +413,7 @@ const workflowSteps = [
           </header>
 
           <div
-            class="flex flex-col gap-4 rounded-lg border-2 border-dashed border-[var(--primary-400)] bg-[var(--primary-200)] p-4 text-center transition hover:border-[var(--accent-500)] hover:bg-[color:color-mix(in_srgb,var(--primary-200)_40%,white)]"
+            class="flex flex-col gap-4 rounded-lg border-2 border-dashed border-[var(--primary-400)] bg-[var(--primary-200)] p-4 text-center transition hover:border-[var(--accent-500)] hover:bg-[color:color-mix(in_srgb,var(--primary-200)_40%,var(--card))]"
             @dragover.prevent
             @drop="handleDrop"
           >
@@ -462,7 +462,7 @@ const workflowSteps = [
             <li v-for="session in orderedSessions" :key="session.file.id">
               <button
                 type="button"
-                class="group flex w-full flex-col rounded-lg border border-[var(--primary-300)] bg-white px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
+                class="group flex w-full flex-col rounded-lg border border-[var(--primary-300)] bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
                 :class="activeSession?.file.id === session.file.id ? 'border-[var(--accent-500)] shadow-sm' : ''"
                 @click="openSession(session.file.id)"
               >
@@ -478,7 +478,7 @@ const workflowSteps = [
                         ? 'bg-[var(--primary-100)] text-[var(--primary-600)]'
                         : session.reviewStatus === 'running'
                           ? 'bg-[var(--accent-100)] text-[var(--accent-600)]'
-                          : 'bg-[var(--primary-900)] text-white',
+                          : 'bg-[var(--primary-900)] text-[var(--primary-foreground)]',
                     ]"
                   >
                     {{
@@ -504,7 +504,7 @@ const workflowSteps = [
               :key="step.title"
               class="flex gap-3 rounded-md border border-[var(--primary-200)] bg-[var(--primary-100)] p-3"
             >
-              <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent-500)] text-xs font-semibold text-white">
+              <span class="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent-500)] text-xs font-semibold text-[var(--primary-foreground)]">
                 {{ index + 1 }}
               </span>
               <div>
@@ -538,7 +538,7 @@ const workflowSteps = [
                     ? 'bg-[var(--primary-100)] text-[var(--primary-600)]'
                     : activeSession.reviewStatus === 'running'
                       ? 'bg-[var(--accent-100)] text-[var(--accent-700)]'
-                      : 'bg-[var(--primary-900)] text-white',
+                      : 'bg-[var(--primary-900)] text-[var(--primary-foreground)]',
                 ]"
               >
                 {{

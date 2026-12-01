@@ -180,7 +180,7 @@ function scheduleCustomBenchmark() {
         <span v-if="!evalDocs.length" class="text-[var(--primary-500)]">No evaluation commands documented.</span>
       </header>
       <ul class="space-y-2">
-        <li v-for="doc in evalDocs" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-white p-3">
+        <li v-for="doc in evalDocs" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-[var(--card)] p-3">
           <div class="text-sm font-semibold text-[var(--primary-800)]">{{ doc.command }}</div>
           <p class="mt-1 font-medium text-[var(--primary-700)]">{{ doc.description }}</p>
           <pre class="mt-2 overflow-auto rounded bg-[var(--primary-100)] p-2 text-[10px]">{{ JSON.stringify(doc.expectedPayload, null, 2) }}</pre>
@@ -207,8 +207,8 @@ function scheduleCustomBenchmark() {
           :class="[
             model.available
               ? model.selected
-                ? 'border-[var(--accent-500)] bg-[color:color-mix(in_srgb,var(--accent-100)_60%,white)]'
-                : 'border-[var(--primary-300)] bg-white hover:border-[var(--accent-400)]'
+                ? 'border-[var(--accent-500)] bg-[color:color-mix(in_srgb,var(--accent-100)_60%,var(--card))]'
+                : 'border-[var(--primary-300)] bg-[var(--card)] hover:border-[var(--accent-400)]'
               : 'border-dashed border-[var(--primary-300)] bg-[var(--primary-100)] opacity-70 cursor-not-allowed',
           ]"
           @click="toggleModel(model)"
@@ -239,7 +239,7 @@ function scheduleCustomBenchmark() {
           <button class="btn-secondary text-xs" type="button">Export CSV</button>
         </div>
         <ul class="space-y-3">
-          <li v-for="run in benchmarkHistory" :key="run.id" class="rounded-lg border border-[var(--primary-200)] bg-white p-3 text-xs text-[var(--primary-600)]">
+          <li v-for="run in benchmarkHistory" :key="run.id" class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-3 text-xs text-[var(--primary-600)]">
             <div class="flex items-center justify-between text-sm font-semibold text-[var(--primary-800)]">
               <span>{{ run.name }}</span>
               <span>{{ new Date(run.ranAt).toLocaleDateString() }}</span>
@@ -281,21 +281,21 @@ function scheduleCustomBenchmark() {
             <span class="text-xs text-[var(--primary-500)]">Results will be timestamped and saved above.</span>
           </div>
           <div class="grid gap-4 md:grid-cols-3">
-            <div class="rounded-lg border border-[var(--primary-200)] bg-white p-4">
+            <div class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-4">
               <h4 class="text-sm font-semibold text-[var(--primary-800)]">Document review</h4>
               <p class="mt-1 text-xs text-[var(--primary-500)]">50 Q&A pairs across contracts and policies.</p>
               <button class="btn-primary mt-3 w-full" type="button" @click="runBenchmark('document-review')">
                 {{ isRunning ? 'Running...' : 'Run benchmark' }}
               </button>
             </div>
-            <div class="rounded-lg border border-[var(--primary-200)] bg-white p-4">
+            <div class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-4">
               <h4 class="text-sm font-semibold text-[var(--primary-800)]">Clause drafting</h4>
               <p class="mt-1 text-xs text-[var(--primary-500)]">20 drafting prompts with redlines for comparison.</p>
               <button class="btn-primary mt-3 w-full" type="button" @click="runBenchmark('clause-drafting')">
                 {{ isRunning ? 'Running...' : 'Run benchmark' }}
               </button>
             </div>
-            <div class="rounded-lg border border-[var(--primary-200)] bg-white p-4">
+            <div class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-4">
               <h4 class="text-sm font-semibold text-[var(--primary-800)]">Research memo</h4>
               <p class="mt-1 text-xs text-[var(--primary-500)]">Short-form memos graded on sourcing and reasoning.</p>
               <button class="btn-primary mt-3 w-full" type="button" @click="runBenchmark('research-memo')">
@@ -343,7 +343,7 @@ function scheduleCustomBenchmark() {
               />
             </label>
           </div>
-          <div class="rounded-lg border border-[var(--primary-200)] bg-white p-3 text-xs text-[var(--primary-600)]">
+          <div class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-3 text-xs text-[var(--primary-600)]">
             <div class="flex items-center justify-between">
               <span class="font-semibold text-[var(--primary-700)]">Metric weighting</span>
               <span>Adjust to emphasise specific qualities.</span>

@@ -52,7 +52,9 @@
   --sidebar-border: #B7D1D9;
   --radius: 0.75rem;
 
-  /* Rumble's scale names, by role, onto the web tokens above. */
+  /* Rumble's scale names, by role, onto the web tokens above. Every accent-N is the
+     web app's emphasis ink (--primary); teal (--accent, --sidebar-accent) is only
+     hover and the active nav item, as in the web app. */
   --primary-900: var(--foreground);
   --primary-800: var(--foreground);
   --primary-700: var(--muted-foreground);
@@ -67,8 +69,8 @@
   --accent-700: var(--primary);
   --accent-600: var(--primary);
   --accent-500: var(--primary);
-  --accent-400: var(--accent);
-  --accent-300: var(--accent);
+  --accent-400: var(--primary);
+  --accent-300: var(--primary);
   --accent-100: var(--muted);
 
   --error: var(--destructive);
@@ -186,7 +188,7 @@ h3,
 }
 
 .message-assistant {
-  @apply mr-8 rounded-lg border-l-4 border-[var(--accent)] bg-[var(--card)] p-4;
+  @apply mr-8 rounded-lg border-l-4 border-[var(--border)] bg-[var(--card)] p-4;
 }
 
 .loading {

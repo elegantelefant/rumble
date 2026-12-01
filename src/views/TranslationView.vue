@@ -148,7 +148,7 @@ const dashboardNotes = [
           Draft-quality translations for legal review workflows. Verify with certified professionals before filing.
         </p>
       </div>
-      <div class="badge-trust border-[var(--warning)] bg-[#fef7e7] text-[var(--warning)]">
+      <div class="badge-trust border-[var(--warning)] bg-[color:color-mix(in_srgb,var(--warning)_5%,transparent)] text-[var(--warning)]">
         Draft Quality • Verify before filing
       </div>
     </header>
@@ -163,7 +163,7 @@ const dashboardNotes = [
         <span v-if="!translationDocs.length" class="text-[var(--primary-500)]">No translation-specific commands documented.</span>
       </header>
       <ul class="space-y-2">
-        <li v-for="doc in translationDocs" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-white p-3">
+        <li v-for="doc in translationDocs" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-[var(--card)] p-3">
           <div class="text-sm font-semibold text-[var(--primary-800)]">{{ doc.command }}</div>
           <p class="mt-1 font-medium text-[var(--primary-700)]">{{ doc.description }}</p>
           <pre class="mt-2 overflow-auto rounded bg-[var(--primary-100)] p-2 text-[10px]">{{ JSON.stringify(doc.expectedPayload, null, 2) }}</pre>
@@ -184,7 +184,7 @@ const dashboardNotes = [
           <li v-for="job in jobs" :key="job.id">
             <button
               type="button"
-              class="group flex w-full flex-col rounded-lg border border-transparent bg-white px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
+              class="group flex w-full flex-col rounded-lg border border-transparent bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
               :class="activeJob?.id === job.id ? 'border-[var(--accent-500)] shadow-sm' : ''"
               @click="activateJob(job)"
             >

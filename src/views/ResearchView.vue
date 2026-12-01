@@ -216,7 +216,7 @@ const workflowNotes = [
         <span v-if="!researchDocs.length" class="text-[var(--primary-500)]">No research-specific commands documented.</span>
       </header>
       <ul class="space-y-2">
-        <li v-for="doc in researchDocs" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-white p-3">
+        <li v-for="doc in researchDocs" :key="doc.command" class="rounded border border-[var(--primary-200)] bg-[var(--card)] p-3">
           <div class="text-sm font-semibold text-[var(--primary-800)]">{{ doc.command }}</div>
           <p class="mt-1 font-medium text-[var(--primary-700)]">{{ doc.description }}</p>
           <pre class="mt-2 overflow-auto rounded bg-[var(--primary-100)] p-2 text-[10px]">{{ JSON.stringify(doc.expectedPayload, null, 2) }}</pre>
@@ -241,7 +241,7 @@ const workflowNotes = [
           <li v-for="thread in threads" :key="thread.id">
             <button
               type="button"
-              class="group flex w-full flex-col rounded-lg border border-transparent bg-white px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
+              class="group flex w-full flex-col rounded-lg border border-transparent bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
               :class="activeThread?.id === thread.id ? 'border-[var(--accent-500)] shadow-sm' : ''"
               @click="activateThread(thread.id)"
             >
@@ -254,7 +254,7 @@ const workflowNotes = [
                       ? 'bg-[var(--primary-100)] text-[var(--primary-600)]'
                       : thread.status === 'running'
                         ? 'bg-[var(--accent-100)] text-[var(--accent-700)]'
-                        : 'bg-[var(--primary-900)] text-white',
+                        : 'bg-[var(--primary-900)] text-[var(--primary-foreground)]',
                   ]"
                 >
                   {{

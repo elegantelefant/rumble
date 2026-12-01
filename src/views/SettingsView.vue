@@ -451,7 +451,7 @@ const selectedProviderDetails = computed(() =>
         v-for="tab in tabs"
         :key="tab.id"
         class="rounded-md border px-4 py-2 text-sm font-medium transition"
-        :class="activeTab === tab.id ? 'border-[var(--accent-400)] bg-[var(--accent-100)] text-[var(--accent-700)]' : 'border-[var(--primary-300)] bg-white text-[var(--primary-600)] hover:border-[var(--accent-300)]'"
+        :class="activeTab === tab.id ? 'border-[var(--accent-400)] bg-[var(--accent-100)] text-[var(--accent-700)]' : 'border-[var(--primary-300)] bg-[var(--card)] text-[var(--primary-600)] hover:border-[var(--accent-300)]'"
         type="button"
         @click="activeTab = tab.id"
       >
@@ -469,7 +469,7 @@ const selectedProviderDetails = computed(() =>
             v-for="option in modeOptions"
             :key="option.id"
             class="flex items-start gap-2 rounded-lg border border-[var(--primary-200)] p-3 text-sm"
-            :class="option.available ? 'bg-white text-[var(--primary-700)]' : 'bg-[var(--primary-50)] text-[var(--muted-foreground)] opacity-50'"
+            :class="option.available ? 'bg-[var(--card)] text-[var(--primary-700)]' : 'bg-[var(--primary-50)] text-[var(--muted-foreground)] opacity-50'"
           >
             <input
               type="radio"
@@ -524,7 +524,7 @@ const selectedProviderDetails = computed(() =>
           </li>
         </ul>
 
-        <div class="rounded-lg border border-[var(--primary-200)] bg-white p-4 space-y-3">
+        <div class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-4 space-y-3">
           <h3 class="text-sm font-semibold text-[var(--primary-800)]">Add provider secret</h3>
           <div class="grid gap-3 md:grid-cols-2">
             <label class="text-xs font-semibold text-[var(--primary-600)]">

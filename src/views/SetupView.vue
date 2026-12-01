@@ -119,7 +119,7 @@ onMounted(checkStatus);
       <!-- Checking state -->
       <div
         v-if="state === 'checking'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 text-center shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 text-center shadow-sm"
       >
         <div class="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-[var(--primary-200)] border-t-[var(--accent-500)]" />
         <p class="text-[var(--primary-600)]">Checking your setup...</p>
@@ -128,7 +128,7 @@ onMounted(checkStatus);
       <!-- Rumble's local service refused to start or exited -->
       <div
         v-else-if="state === 'no-service'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div>
@@ -147,7 +147,7 @@ onMounted(checkStatus);
       <!-- Ollama not installed / not running -->
       <div
         v-else-if="state === 'no-ollama'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div>
@@ -192,7 +192,7 @@ onMounted(checkStatus);
           </p>
 
           <button
-            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-white transition hover:bg-[var(--accent-600)]"
+            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="checkStatus"
           >
             Check again
@@ -203,7 +203,7 @@ onMounted(checkStatus);
       <!-- Ollama running but no models -->
       <div
         v-else-if="state === 'no-models'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div>
@@ -230,7 +230,7 @@ onMounted(checkStatus);
           </p>
 
           <button
-            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-white transition hover:bg-[var(--accent-600)]"
+            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="checkStatus"
           >
             I've pulled a model — check again
@@ -241,7 +241,7 @@ onMounted(checkStatus);
       <!-- Ready -->
       <div
         v-else-if="state === 'ready'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div class="text-center">
@@ -266,7 +266,7 @@ onMounted(checkStatus);
           </ul>
 
           <button
-            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-white transition hover:bg-[var(--accent-600)]"
+            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="reviewSample"
           >
             Review a sample NDA

@@ -71,6 +71,23 @@ describe("Rumble design tokens match the web app", () => {
     expect(missing).toEqual([]);
   });
 
+  it("no view or component paints a literal colour", () => {
+    const views = import.meta.glob<string>("../src/**/*.vue", { query: "?raw", import: "default", eager: true });
+    const literal = new RegExp(
+      [
+        String.raw`\b(?:bg|text|border(?:-[trblxy])?|ring|outline|divide|fill|stroke|from|via|to|shadow|placeholder|accent|caret|decoration)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b`,
+        String.raw`\[#[0-9a-fA-F]{3,8}\]`,
+        String.raw`(?:color|background(?:-color)?|fill|stroke)\s*:\s*#[0-9a-fA-F]{3,8}`,
+        String.raw`[_,(]\s*(?:white|black)\s*[_,)]`,
+      ].join("|"),
+      "g",
+    );
+    const found = Object.entries(views).flatMap(([file, source]) =>
+      [...source.matchAll(literal)].map((m) => `${file.replace("../", "")}: ${m[0]}`),
+    );
+    expect(found).toEqual([]);
+  });
+
   it("the sans font is the web app's DM Sans stack", () => {
     expect(tailwindConfig.theme?.extend?.fontFamily).toEqual({ sans: WEB_FONT_FAMILY });
   });
