@@ -66,7 +66,7 @@ async function handleSubmit() {
         </button>
       </form>
 
-      <div v-if="error" class="rounded-md border border-[var(--error)] bg-red-50 px-3 py-2 text-sm text-[var(--error)]">
+      <div v-if="error" class="rounded-md border border-[var(--error)] bg-[var(--card)] px-3 py-2 text-sm text-[var(--error)]">
         {{ error }}
       </div>
 

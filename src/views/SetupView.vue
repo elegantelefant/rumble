@@ -138,7 +138,7 @@ onMounted(checkStatus);
             </p>
           </div>
 
-          <p v-if="errorDetail" class="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
             {{ errorDetail }}
           </p>
         </div>
@@ -187,7 +187,7 @@ onMounted(checkStatus);
             </li>
           </ol>
 
-          <p v-if="errorDetail" class="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
             {{ errorDetail }}
           </p>
 
@@ -225,7 +225,7 @@ onMounted(checkStatus);
             </p>
           </div>
 
-          <p v-if="errorDetail" class="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
             {{ errorDetail }}
           </p>
 
@@ -245,7 +245,7 @@ onMounted(checkStatus);
       >
         <div class="space-y-6">
           <div class="text-center">
-            <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-green-100">
+            <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--success)_10%,transparent)]">
               <span class="text-2xl">&#10003;</span>
             </div>
             <h2 class="text-xl font-semibold text-[var(--primary-900)]">You're all set</h2>
@@ -260,7 +260,7 @@ onMounted(checkStatus);
               :key="model.id"
               class="flex items-center gap-2 rounded px-3 py-1.5 text-sm text-[var(--primary-700)]"
             >
-              <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
+              <span class="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
               {{ model.name }}
             </li>
           </ul>
@@ -281,7 +281,7 @@ onMounted(checkStatus);
       </div>
 
       <!-- Footer link -->
-      <p class="text-center text-xs text-[var(--primary-400)]">
+      <p class="text-center text-xs text-[var(--muted-foreground)]">
         You can return to this page anytime from Settings.
         <button
           v-if="state !== 'ready'"

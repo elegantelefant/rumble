@@ -469,7 +469,7 @@ const selectedProviderDetails = computed(() =>
             v-for="option in modeOptions"
             :key="option.id"
             class="flex items-start gap-2 rounded-lg border border-[var(--primary-200)] p-3 text-sm"
-            :class="option.available ? 'bg-white text-[var(--primary-700)]' : 'bg-[var(--primary-50)] text-[var(--primary-400)]'"
+            :class="option.available ? 'bg-white text-[var(--primary-700)]' : 'bg-[var(--primary-50)] text-[var(--muted-foreground)] opacity-50'"
           >
             <input
               type="radio"
@@ -601,7 +601,7 @@ const selectedProviderDetails = computed(() =>
           <span id="workspace-path-label">Workspace path</span>
           <p id="workspace-path" class="mt-1 break-all" aria-labelledby="workspace-path-label">{{ workspacePath }}</p>
         </div>
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--error)] bg-red-50 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--error)] bg-[var(--card)] p-4">
           <p class="text-xs text-[var(--primary-600)]">
             Permanently deletes that database: every chat, message and document job. You'll be asked to confirm.
           </p>

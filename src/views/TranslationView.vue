@@ -267,7 +267,7 @@ const dashboardNotes = [
             <span v-if="isTranslating" class="flex items-center gap-2"><span class="spinner"></span>Translating...</span>
             <span v-else>Translate</span>
           </button>
-          <div class="rounded-md border border-[var(--info)] bg-blue-50 px-3 py-2 text-xs text-[var(--info)]">
+          <div class="rounded-md border border-[var(--info)] bg-[var(--card)] px-3 py-2 text-xs text-[var(--info)]">
             Translation notes: terminology varies across jurisdictions. Engage a sworn translator for filings.
           </div>
         </div>
