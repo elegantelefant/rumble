@@ -52,9 +52,9 @@
   --sidebar-border: #B7D1D9;
   --radius: 0.75rem;
 
-  /* Rumble's scale names, by role, onto the web tokens above. Every accent-N is the
-     web app's emphasis ink (--primary); teal (--accent, --sidebar-accent) is only
-     hover and the active nav item, as in the web app. */
+  /* Rumble's scale names, by role, onto the web tokens above. accent-500 and up are the
+     web app's emphasis ink (--primary), and accent-600 its hover (bg-primary/90);
+     accent-300 and accent-400 are teal (--accent), the web app's hover and active item. */
   --primary-900: var(--foreground);
   --primary-800: var(--foreground);
   --primary-700: var(--muted-foreground);
@@ -67,13 +67,17 @@
   --primary-50: var(--background);
 
   --accent-700: var(--primary);
-  --accent-600: var(--primary);
+  --accent-600: color-mix(in srgb, var(--primary) 90%, transparent);
   --accent-500: var(--primary);
-  --accent-400: var(--primary);
-  --accent-300: var(--primary);
+  --accent-400: var(--accent);
+  --accent-300: var(--accent);
   --accent-100: var(--muted);
 
   --error: var(--destructive);
+
+  /* The web app's placeholder (Input.vue: placeholder:text-muted-foreground) at Tailwind
+     v4 preflight's placeholder strength (currentcolor 50%), so hints read lighter than typed text. */
+  --placeholder: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
 
   --gray-950: var(--foreground);
   --gray-50: var(--background);
@@ -176,7 +180,12 @@ h3,
 }
 
 .input {
-  @apply w-full rounded-md border border-[var(--input)] bg-transparent px-3 py-2 text-sm text-[var(--foreground)] shadow-sm transition placeholder:text-[var(--muted-foreground)] focus:border-[var(--ring)] focus:outline-none focus:ring-[3px] focus:ring-[color-mix(in_srgb,var(--ring)_50%,transparent)];
+  @apply w-full rounded-md border border-[var(--input)] bg-transparent px-3 py-2 text-sm text-[var(--foreground)] shadow-sm transition placeholder:text-[var(--placeholder)] focus:border-[var(--ring)] focus:outline-none focus:ring-[3px] focus:ring-[color-mix(in_srgb,var(--ring)_50%,transparent)];
+}
+
+/* The web app's destructive notice: border-destructive/40 bg-destructive/5 text-destructive. */
+.alert-destructive {
+  @apply rounded-lg border border-[color-mix(in_srgb,var(--error)_40%,transparent)] bg-[color-mix(in_srgb,var(--error)_5%,transparent)] px-4 py-2 text-sm text-[var(--error)];
 }
 
 .card {
