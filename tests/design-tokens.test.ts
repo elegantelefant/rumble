@@ -56,6 +56,59 @@ function rootDeclarations(css: string): Record<string, string> {
   );
 }
 
+// WCAG 2.2 SC 1.4.11 non-text contrast floor: the least that tells a placeholder from typed text.
+const PLACEHOLDER_TEXT_CONTRAST_MIN = 3;
+
+type Rgb = [number, number, number];
+
+// Substitutes every var() in a value with its :root declaration, recursively.
+function resolve(value: string, declared: Record<string, string>): string {
+  return value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => resolve(declared[name] ?? `missing(${name})`, declared));
+}
+
+// A Tailwind arbitrary value (`color:color-mix(in_srgb,...)`) as plain CSS.
+function arbitrary(value: string): string {
+  return value.replace(/^color:/, "").replace(/_/g, " ");
+}
+
+function hex(value: string): Rgb {
+  const m = value.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) throw new Error(`not a hex colour: ${value}`);
+  return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as Rgb;
+}
+
+// A resolved hex, or `color-mix(in srgb, #hex N%, transparent)`, painted over a hex background.
+function paint(value: string, over: Rgb): Rgb {
+  const mix = value.trim().match(/^color-mix\(in srgb,\s*(#[0-9a-f]{6})\s+([\d.]+)%,\s*transparent\)$/i);
+  if (!mix) return hex(value);
+  const alpha = Number(mix[2]) / 100;
+  return hex(mix[1]).map((c, i) => Math.round(c * alpha + over[i] * (1 - alpha))) as Rgb;
+}
+
+function contrast(a: Rgb, b: Rgb): number {
+  const luminance = (rgb: Rgb) => {
+    const [r, g, bl] = rgb.map((c) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// The utilities a style.css component class applies.
+function applied(css: string, selector: string): string {
+  const rule = css.match(new RegExp(`\\n\\${selector}\\s*\\{\\s*@apply([^;]+);`));
+  if (!rule) throw new Error(`style.css has no ${selector} rule`);
+  return rule[1];
+}
+
+// The arbitrary value of a resting (unprefixed) utility, e.g. `border` in `border-[var(--x)]`.
+function utility(classes: string, prop: string): string | undefined {
+  return classes.match(new RegExp(`(?<![\\w:-])${prop}-\\[([^\\]]+)\\]`))?.[1];
+}
+
 describe("Rumble design tokens match the web app", () => {
   const declared = rootDeclarations(style);
 
@@ -102,5 +155,53 @@ describe("Rumble design tokens match the web app", () => {
 
   it("the radius scale is the web app's", () => {
     expect(tailwindConfig.theme?.extend?.borderRadius).toEqual(WEB_RADIUS);
+  });
+});
+
+describe("Rumble's token aliases keep states visible", () => {
+  const declared = rootDeclarations(style);
+  const colour = (value: string) => resolve(arbitrary(value), declared).toLowerCase();
+
+  it("every hover colour differs from the resting colour it replaces", () => {
+    const views = import.meta.glob<string>("../src/**/*.vue", { query: "?raw", import: "default", eager: true });
+    const unchanged = Object.entries(views).flatMap(([file, source]) =>
+      [...source.matchAll(/["']([^"']*\bhover:[^"']*)["']/g)].flatMap(([, classes]) =>
+        [...classes.matchAll(/(?<![\w-])hover:([a-z]+(?:-[a-z]+)*)-\[([^\]]+)\]/g)]
+          .filter(([, prop, hover]) => {
+            const rest = utility(classes, prop);
+            return rest !== undefined && colour(rest) === colour(hover);
+          })
+          .map(([match]) => `${file.replace("../", "")}: ${match}`),
+      ),
+    );
+    expect(unchanged).toEqual([]);
+  });
+
+  it.each([
+    ["--card", "a card"],
+    ["--muted", "the review drop zone"],
+  ])("an .input placeholder stands apart from typed text on %s (%s)", (background) => {
+    const input = applied(style, ".input");
+    const over = hex(resolve(declared[background], declared));
+    const placeholder = paint(colour(utility(input, "placeholder:text")!), over);
+    const typed = paint(colour(utility(input, "text")!), over);
+    expect(contrast(placeholder, typed)).toBeGreaterThanOrEqual(PLACEHOLDER_TEXT_CONTRAST_MIN);
+  });
+
+  it("Setup's error boxes draw a border that shows on the card", () => {
+    const setup = readFileSync("src/views/SetupView.vue", "utf8");
+    const boxes = [...setup.matchAll(/<p v-if="errorDetail" class="([^"]+)"/g)].map(([, classes]) =>
+      classes
+        .split(/\s+/)
+        .map((name) => (new RegExp(`\\n\\.${name}\\s*\\{`).test(style) ? applied(style, `.${name}`) : name))
+        .join(" "),
+    );
+    const card = hex(resolve(declared["--card"], declared));
+    const visible = boxes.map((classes) => {
+      const border = utility(classes, "border");
+      return /(?<![\w:-])border(?:\s|$)/.test(classes) && border !== undefined && paint(colour(border), card).join() !== card.join();
+    });
+    expect(boxes.length).toBeGreaterThan(0);
+    expect(visible.every(Boolean)).toBe(true);
   });
 });

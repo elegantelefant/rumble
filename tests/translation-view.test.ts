@@ -60,6 +60,12 @@ describe("TranslationView", () => {
     expect(wrapper.text()).toContain("FR → EN")
   })
 
+  it("the active job's border is not cancelled by a transparent one", () => {
+    const wrapper = mountTranslation()
+    const active = wrapper.findAll("aside li > button").find((b) => b.classes().includes("border-[var(--accent-500)]"))
+    expect(active?.classes()).not.toContain("border-transparent")
+  })
+
   it("populates editor from initial job", () => {
     const wrapper = mountTranslation()
     // The initial job's input text should appear in the source textarea
