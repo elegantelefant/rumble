@@ -226,8 +226,8 @@ test.describe("4. Document Review", () => {
       await page.screenshot({ path: S("04g-review-question-sent"), fullPage: true });
     });
 
-    test("4j. export session button present", async ({ page }) => {
-      await expect(page.getByRole("button", { name: "Export Session" })).toBeVisible();
+    test("4j. no export session button", async ({ page }) => {
+      await expect(page.getByRole("button", { name: "Export Session" })).toHaveCount(0);
     });
   });
 
@@ -258,9 +258,8 @@ test.describe("5. Document Draft", () => {
     await gotoRoute(page, "/draft");
   });
 
-  test("5a. page heading and manage templates button", async ({ page }) => {
+  test("5a. page heading", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "Document Draft" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Manage Templates" })).toBeVisible();
     await page.screenshot({ path: S("05a-draft-heading"), fullPage: true });
   });
 
@@ -333,7 +332,7 @@ test.describe("5. Document Draft", () => {
 
   test("5i. export buttons", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Export to Word" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Export to PDF" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Export to PDF" })).toHaveCount(0);
     await page.getByRole("button", { name: "Export to Word" }).click();
     await page.screenshot({ path: S("05i-draft-export-word"), fullPage: true });
   });
@@ -346,12 +345,6 @@ test.describe("5. Document Draft", () => {
     // covers the actual per-mode text once a read succeeds.
     await expect(page.getByText("Your data stays on this device.")).not.toBeVisible();
   });
-
-  test("5k. browse templates button shows toast", async ({ page }) => {
-    await page.getByRole("button", { name: "Browse Local Templates..." }).click();
-    await expect(page.getByText("Template browsing coming soon.")).toBeVisible();
-    await page.screenshot({ path: S("05k-draft-browse-toast"), fullPage: true });
-  });
 });
 
 // ═══════════════════════════════════════
@@ -363,17 +356,10 @@ test.describe("6. Research Assistant", () => {
     await gotoRoute(page, "/research");
   });
 
-  test("6a. page heading and pre-seeded threads", async ({ page }) => {
+  test("6a. page heading and no threads yet", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "Research Assistant" })).toBeVisible();
-    await expect(page.getByText("Tax compliance for SaaS contracts")).toBeVisible();
-    await expect(page.getByText("GDPR data retention checklist")).toBeVisible();
+    await expect(page.locator("main aside button")).toHaveText(["New Thread"]);
     await page.screenshot({ path: S("06a-research-threads"), fullPage: true });
-  });
-
-  test("6b. thread status badges", async ({ page }) => {
-    await expect(page.getByText("Complete")).toBeVisible();
-    await expect(page.getByText("In Progress")).toBeVisible();
-    await page.screenshot({ path: S("06b-research-badges"), fullPage: true });
   });
 
   test("6c. model selector defaults to the local model the sidecar lists", async ({ page }) => {
@@ -405,8 +391,11 @@ test.describe("6. Research Assistant", () => {
   });
 
   test("6g. switch between threads", async ({ page }) => {
-    await page.getByText("GDPR data retention checklist").click();
-    await expect(page.getByText("supervisory decisions")).toBeVisible();
+    await page.getByRole("button", { name: "New Thread" }).click();
+    await page.getByRole("button", { name: "New Thread" }).click();
+    const second = page.locator("main aside li").nth(1).getByRole("button");
+    await second.click();
+    await expect(second).toHaveClass(/border-\[var\(--accent-500\)\]/);
     await page.screenshot({ path: S("06g-research-switch-thread"), fullPage: true });
   });
 
@@ -438,9 +427,9 @@ test.describe("7. Translation", () => {
     await page.screenshot({ path: S("07a-translation-heading"), fullPage: true });
   });
 
-  test("7b. pre-seeded translation history", async ({ page }) => {
-    await expect(page.getByText("FR → EN")).toBeVisible();
-    await expect(page.getByText("Veuillez confirmer")).toBeVisible();
+  test("7b. no translation history yet", async ({ page }) => {
+    await expect(page.getByRole("heading", { name: "Translation history" })).toBeVisible();
+    await expect(page.locator("main aside button")).toHaveCount(0);
     await page.screenshot({ path: S("07b-translation-history"), fullPage: true });
   });
 

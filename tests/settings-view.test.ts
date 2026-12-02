@@ -146,6 +146,20 @@ describe("SettingsView", () => {
     expect(wrapper.text()).toContain("Layout preferences")
   })
 
+  // Nothing reads the layout preferences, so a packaged build offers no tab for them.
+  it("has no Appearance tab in a packaged build", () => {
+    vi.stubEnv("DEV", false)
+    const wrapper = mountSettings()
+    expect(wrapper.findAll("button").some((b) => b.text() === "Appearance")).toBe(false)
+  })
+
+  // BYOK is not selectable in a packaged build, so neither is adding a provider secret.
+  it("has no provider secret form in a packaged build", () => {
+    vi.stubEnv("DEV", false)
+    const wrapper = mountSettings()
+    expect(wrapper.findAll("button").some((b) => b.text() === "Save secret")).toBe(false)
+  })
+
   it("switches to storage tab on click", async () => {
     const wrapper = mountSettings()
     const tabs = wrapper.findAll("button").filter((b) => b.text().includes("Templates"))

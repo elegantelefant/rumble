@@ -69,7 +69,8 @@ async function openLogsFolder() {
 const tabs = [
   { id: "providers", label: "Providers & API keys" },
   { id: "storage", label: "Templates & workspace storage" },
-  { id: "appearance", label: "Appearance" },
+  // Nothing reads the layout preferences yet, so packaged builds don't offer them.
+  ...(import.meta.env.DEV ? [{ id: "appearance", label: "Appearance" }] : []),
 ];
 
 const activeTab = ref("providers");
@@ -524,7 +525,7 @@ const selectedProviderDetails = computed(() =>
           </li>
         </ul>
 
-        <div class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-4 space-y-3">
+        <div v-if="BYOK_SELECTABLE" class="rounded-lg border border-[var(--primary-200)] bg-[var(--card)] p-4 space-y-3">
           <h3 class="text-sm font-semibold text-[var(--primary-800)]">Add provider secret</h3>
           <div class="grid gap-3 md:grid-cols-2">
             <label class="text-xs font-semibold text-[var(--primary-600)]">

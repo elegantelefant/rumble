@@ -13,14 +13,8 @@ test.describe("Research Assistant", () => {
     await expect(page.getByRole("heading", { name: "Research Assistant" })).toBeVisible();
   });
 
-  test("shows pre-seeded research threads", async ({ page }) => {
-    await expect(page.getByText("Tax compliance for SaaS contracts")).toBeVisible();
-    await expect(page.getByText("GDPR data retention checklist")).toBeVisible();
-  });
-
-  test("thread status badges display correctly", async ({ page }) => {
-    await expect(page.getByText("Complete")).toBeVisible();
-    await expect(page.getByText("In Progress")).toBeVisible();
+  test("starts with no research threads", async ({ page }) => {
+    await expect(page.locator("main aside button")).toHaveText(["New Thread"]);
   });
 
   test("model selector defaults to the local model the sidecar lists", async ({ page }) => {

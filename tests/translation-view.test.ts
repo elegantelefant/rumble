@@ -32,6 +32,10 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
 describe("TranslationView", () => {
   it("renders page title", () => {
     const wrapper = mountTranslation()
@@ -55,17 +59,14 @@ describe("TranslationView", () => {
     expect(wrapper.text()).toContain("Translate")
   })
 
-  it("renders job history in sidebar", () => {
+  it("starts with no translation history", () => {
     const wrapper = mountTranslation()
-    expect(wrapper.text()).toContain("FR → EN")
+    expect(wrapper.findAll("aside button")).toHaveLength(0)
   })
 
-  it("populates editor from initial job", () => {
+  it("starts with an empty source text", () => {
     const wrapper = mountTranslation()
-    // The initial job's input text should appear in the source textarea
-    const textareas = wrapper.findAll("textarea")
-    const sourceTextarea = textareas[0]
-    expect(sourceTextarea.element.value).toContain("Veuillez confirmer")
+    expect(wrapper.findAll("textarea")[0].element.value).toBe("")
   })
 
   it("does not translate with empty source text", async () => {
@@ -91,9 +92,15 @@ describe("TranslationView", () => {
     expect(wrapper.text()).toContain("Translation history")
   })
 
-  it("renders API surface toggle", () => {
+  it("renders API surface toggle in a dev build", () => {
     const wrapper = mountTranslation()
     expect(wrapper.text()).toContain("API surface")
+  })
+
+  it("hides the API surface toggle in a packaged build", () => {
+    vi.stubEnv("DEV", false)
+    const wrapper = mountTranslation()
+    expect(wrapper.text()).not.toContain("API surface")
   })
 
   it("renders translation notes", () => {

@@ -99,34 +99,6 @@ test.describe("3. Toast Notifications", () => {
     await page.screenshot({ path: S("03b-toast-export-word"), fullPage: true });
   });
 
-  // No draft is generated here: that needs createDraftJob/waitForJob, which
-  // goes through Tauri invoke to the sidecar, and e2e runs against plain
-  // Vite with no sidecar host (see 3a). So this only reaches the no-draft
-  // guard, same as 3b — "PDF export is coming soon" (the PDF-specific
-  // branch past that guard) isn't reachable until the IPC mock in #97 can
-  // answer /draft with a generated job. #97 will add that handler and
-  // un-fixme this.
-  test.fixme("3c. draft export PDF shows info toast — needs IPC mock to answer /draft (#97)", async ({ page }) => {
-    await gotoRoute(page, "/draft");
-    await page.getByRole("button", { name: "Export to PDF" }).click();
-    await expect(page.getByText("Generate a draft before exporting.")).toBeVisible();
-    await page.screenshot({ path: S("03c-toast-export-pdf"), fullPage: true });
-  });
-
-  test("3d. manage templates shows coming soon toast", async ({ page }) => {
-    await gotoRoute(page, "/draft");
-    await page.getByRole("button", { name: "Manage Templates" }).click();
-    await expect(page.getByText("Template management coming soon")).toBeVisible();
-    await page.screenshot({ path: S("03d-toast-manage-templates"), fullPage: true });
-  });
-
-  test("3e. browse local templates shows coming soon toast", async ({ page }) => {
-    await gotoRoute(page, "/draft");
-    await page.getByRole("button", { name: "Browse Local Templates..." }).click();
-    await expect(page.getByText("Template browsing coming soon")).toBeVisible();
-    await page.screenshot({ path: S("03e-toast-browse-templates"), fullPage: true });
-  });
-
   test("3f. save provider secret without key shows error toast", async ({ page }) => {
     await gotoRoute(page, "/settings");
     await page.getByRole("combobox", { name: "Provider" }).selectOption("openai");
