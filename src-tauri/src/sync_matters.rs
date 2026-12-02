@@ -344,6 +344,11 @@ impl Session {
         let header = &state.versions[&content];
         let path = self.copy_path(b.id, file, &version_fields(header).file_name);
         let marker = self.marker(b.id, file);
+        // A save the matter refused is the only copy of those edits: open it as it is, not refreshed.
+        let last = read_marker(&marker).first().and_then(|v| state.versions.get(v)).map(version_fields);
+        if path.exists() && last.is_some_and(|f| sha256_file(&path).ok() != Some(f.content_sha256)) {
+            return Ok(path);
+        }
         if read_marker(&marker).first() != Some(&content) || !path.exists() {
             fs::create_dir_all(path.parent().expect("working copies sit in a folder"))?;
             b.release(state, &content, &path)?;
@@ -877,6 +882,31 @@ mod tests {
         ben.session.close().unwrap();
         let versions = ana.session.detail(id).unwrap().files[0].versions.len();
         assert_eq!((versions, ben.session.root.exists()), (2, false));
+    }
+
+    #[test]
+    fn opening_in_word_keeps_a_save_that_could_not_be_recorded() {
+        let (mut ana, mut ben, folder) = (laptop(), laptop(), tempfile::tempdir().unwrap());
+        let (id, file) = matter(&mut ana, folder.path());
+        admit(&ana, &mut ben, id, folder.path());
+        let copy = ben.session.check_out(id, file).unwrap();
+        save_in_word(&ana.session.check_out(id, file).unwrap(), b"ana's v2");
+        ana.session.detail(id).unwrap();
+        ana.session.briefcase(id).unwrap().remove(ben.session.keys.signer()).unwrap();
+        save_in_word(&copy, b"ben's unrecorded save");
+        assert_eq!(ben.session.detail(id).unwrap().not_recorded, vec!["nda.docx".to_string()]);
+        assert_eq!(fs::read(ben.session.check_out(id, file).unwrap()).unwrap(), b"ben's unrecorded save");
+    }
+
+    #[test]
+    #[ignore = "issue 182 path 1: quit removes the only readable copy; the fix needs an owner decision, see PR body"]
+    fn quitting_keeps_a_sole_members_saved_working_copy_readable() {
+        let (mut ana, folder) = (laptop(), tempfile::tempdir().unwrap());
+        let (id, file) = matter(&mut ana, folder.path());
+        let copy = ana.session.check_out(id, file).unwrap();
+        save_in_word(&copy, b"an hour of edits");
+        ana.session.close().unwrap();
+        assert_eq!(fs::read(&copy).ok(), Some(b"an hour of edits".to_vec()));
     }
 
     #[test]
