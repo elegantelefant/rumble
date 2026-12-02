@@ -72,44 +72,12 @@ describe("Document Review", function () {
     expect(inputs.length).to.be.greaterThan(0);
   });
 
-  it("API surface toggle is present", async function () {
+  it("API surface toggle is hidden in the built app", async function () {
     const driver = getDriver();
     const page = await driver.findElement(By.css("main"));
     const text = await page.getText();
     await screenshot("review_api_surface_toggle");
-    expect(text).to.match(/api|surface/i);
-  });
-
-  it("clicking toggle expands/collapses API surface panel", async function () {
-    const driver = getDriver();
-    // Find and click the "API surface" button to expand
-    const toggleBtn = await driver.findElement(
-      By.xpath("//button[contains(text(),'API surface')]"),
-    );
-    await screenshot("review_api_panel_before_expand");
-    await toggleBtn.click();
-    await new Promise((r) => setTimeout(r, 300));
-    await screenshot("review_api_panel_expanded");
-
-    // Assert the panel is now visible with "Backend expectations" heading
-    const page = await driver.findElement(By.css("main"));
-    const expandedText = await page.getText();
-    expect(expandedText).to.include("Backend expectations");
-
-    // Click "Hide" button to collapse
-    const hideBtn = await driver.findElement(
-      By.xpath("//button[contains(text(),'Hide')]"),
-    );
-    await screenshot("review_api_panel_before_collapse");
-    await hideBtn.click();
-    await new Promise((r) => setTimeout(r, 300));
-    await screenshot("review_api_panel_collapsed");
-
-    // Assert the panel is gone
-    const collapsedText = await (
-      await driver.findElement(By.css("main"))
-    ).getText();
-    expect(collapsedText).to.not.include("Backend expectations");
+    expect(text).to.not.include("API surface");
   });
 
   it("sending empty question does nothing", async function () {

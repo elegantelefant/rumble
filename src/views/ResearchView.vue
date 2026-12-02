@@ -24,45 +24,7 @@ const toasts = useToast();
 
 const { models: modelInventory, loadModels } = useModels();
 
-const threads = ref<ResearchThread[]>([
-  {
-    id: generateId(),
-    title: "Tax compliance for SaaS contracts",
-    status: "complete",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 6).toISOString(),
-    lastUpdated: new Date(Date.now() - 1000 * 60 * 25).toISOString(),
-    summary:
-      "Mapped nexus triggers for five jurisdictions and highlighted withholding obligations for digital services.",
-    model: "elefant-local",
-    isResearching: false,
-    messages: [
-      {
-        id: generateId(),
-        role: "assistant",
-        content: "Ask a question to expand this research thread.",
-        timestamp: formatTimestamp(),
-      },
-    ],
-  },
-  {
-    id: generateId(),
-    title: "GDPR data retention checklist",
-    status: "running",
-    createdAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-    lastUpdated: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
-    summary: "Compiling supervisory guidance and recent enforcement actions involving data retention.",
-    model: "elefant-local",
-    isResearching: false,
-    messages: [
-      {
-        id: generateId(),
-        role: "assistant",
-        content: "Working through the supervisory decisions and ENISA recommendations.",
-        timestamp: formatTimestamp(),
-      },
-    ],
-  },
-]);
+const threads = ref<ResearchThread[]>([]);
 
 const activeThreadId = ref(threads.value[0]?.id ?? null);
 const prompt = ref("");
@@ -82,6 +44,7 @@ onMounted(() => {
 onActivated(() => {
   void loadModels();
 });
+const IS_DEV_BUILD = import.meta.env.DEV;
 const showApiDocs = ref(false);
 const researchDocs = computed(() =>
   backendRegistry.value.filter((doc) => doc.command.includes("research")),
@@ -119,8 +82,10 @@ function startNewThread() {
 }
 
 async function submitPrompt() {
-  const thread = activeThread.value;
-  if (!thread || !prompt.value.trim() || thread.isResearching) return;
+  if (!prompt.value.trim()) return;
+  if (!activeThread.value) startNewThread();
+  const thread = activeThread.value!;
+  if (thread.isResearching) return;
 
   if (!selectedModel.value) {
     toasts.addToast("No models available. Check that Ollama is running with a model pulled, or add a provider key in Settings.", "error");
@@ -205,7 +170,7 @@ const workflowNotes = [
       <p class="body-muted">
         Targeted research plans with citations, grounded on your local matter library.
       </p>
-      <button class="btn-secondary self-start text-xs" type="button" @click="showApiDocs = !showApiDocs">
+      <button v-if="IS_DEV_BUILD" class="btn-secondary self-start text-xs" type="button" @click="showApiDocs = !showApiDocs">
         {{ showApiDocs ? "Hide API surface" : "API surface" }}
       </button>
     </header>

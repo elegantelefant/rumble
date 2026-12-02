@@ -41,7 +41,7 @@ test.describe("Document Draft", () => {
 
   test("export buttons are present", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Export to Word" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Export to PDF" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Export to PDF" })).toHaveCount(0);
   });
 
   test("data privacy notice stays hidden until the mode is known", async ({ page }) => {

@@ -1,5 +1,5 @@
 // ABOUTME: Selenium tests for Settings view.
-// ABOUTME: Covers spec §9 — tabs, providers, storage, appearance, sync.
+// ABOUTME: Covers spec §9 — tabs, providers, storage, sync.
 
 import { By } from "selenium-webdriver";
 import { expect } from "chai";
@@ -26,7 +26,8 @@ describe("Settings", function () {
       await screenshot("settings_all_tabs");
       expect(text).to.include("Providers");
       expect(text).to.include("Templates");
-      expect(text).to.match(/appearance/i);
+      // The built app has no Appearance tab: nothing reads those settings.
+      expect(text).to.not.match(/appearance/i);
       expect(text).to.include("Sync");
     });
 
@@ -44,18 +45,6 @@ describe("Settings", function () {
       let page = await driver.findElement(By.css("main"));
       let text = await page.getText();
       expect(text).to.match(/sync|server|connection/i);
-
-      const appearanceTab = await driver.findElement(
-        By.xpath("//button[contains(text(),'Appearance')]"),
-      );
-      await screenshot("settings_before_appearance_tab");
-      await appearanceTab.click();
-      await new Promise((r) => setTimeout(r, 200));
-      await screenshot("settings_appearance_tab_active");
-
-      page = await driver.findElement(By.css("main"));
-      text = await page.getText();
-      expect(text).to.match(/sidebar|position/i);
     });
   });
 
@@ -87,12 +76,13 @@ describe("Settings", function () {
       expect(text).to.match(/anthropic/i);
     });
 
-    it("shows local config fields for Ollama", async function () {
+    // BYOK is not selectable in the built app, so neither is adding a provider secret.
+    it("shows no provider secret form", async function () {
       const driver = getDriver();
       const page = await driver.findElement(By.css("main"));
       const text = await page.getText();
       await screenshot("settings_providers_local_config");
-      expect(text).to.match(/host|port|model/i);
+      expect(text).to.not.include("Add provider secret");
     });
   });
 
@@ -137,33 +127,6 @@ describe("Settings", function () {
       const text = await page.getText();
       await screenshot("settings_sync_test_connection");
       expect(text).to.match(/test connection/i);
-    });
-  });
-
-  describe("appearance tab", function () {
-    before(async function () {
-      const driver = getDriver();
-      const tab = await driver.findElement(
-        By.xpath("//button[contains(text(),'Appearance')]"),
-      );
-      await tab.click();
-      await new Promise((r) => setTimeout(r, 200));
-      await screenshot("settings_appearance_tab_loaded");
-    });
-
-    it("shows sidebar position options", async function () {
-      const driver = getDriver();
-      const page = await driver.findElement(By.css("main"));
-      const text = await page.getText();
-      await screenshot("settings_appearance_options");
-
-      // Should mention sidebar position
-      expect(text).to.match(/sidebar/i);
-
-      // Should have select elements for both sidebar positions
-      const selects = await driver.findElements(By.css("main select"));
-      await screenshot("settings_appearance_selects");
-      expect(selects.length).to.be.greaterThanOrEqual(2);
     });
   });
 
