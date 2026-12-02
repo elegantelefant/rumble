@@ -57,7 +57,7 @@ provide(TOAST_KEY, { addToast });
       <div
         v-for="toast in toasts"
         :key="toast.id"
-        class="pointer-events-auto cursor-pointer rounded-lg px-4 py-3 text-sm text-white shadow-lg"
+        class="pointer-events-auto cursor-pointer rounded-lg px-4 py-3 text-sm text-[var(--primary-foreground)] shadow-lg"
         :class="{
           'bg-[var(--success)]': toast.type === 'success',
           'bg-[var(--error)]': toast.type === 'error',

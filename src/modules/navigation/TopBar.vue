@@ -49,7 +49,7 @@ const initials = computed(() =>
 
     <div class="flex items-center gap-4">
       <button
-        class="hidden items-center gap-2 rounded-md border border-[var(--primary-300)] bg-white px-3 py-2 text-sm text-[var(--primary-600)] shadow-sm transition hover:border-[var(--accent-500)] hover:text-[var(--accent-600)] md:flex"
+        class="hidden items-center gap-2 rounded-md border border-[var(--primary-300)] bg-[var(--card)] px-3 py-2 text-sm text-[var(--primary-600)] shadow-sm transition hover:border-[var(--accent-500)] hover:text-[var(--accent-600)] md:flex"
         @click="emit('toggle-palette')"
         aria-label="Open shortcuts"
       >

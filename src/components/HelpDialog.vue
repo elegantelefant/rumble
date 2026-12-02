@@ -49,7 +49,7 @@ onBeforeUnmount(() => previousFocus?.focus());
 
 <template>
   <div
-    class="fixed inset-0 z-[999] flex items-center justify-center bg-black/40 p-6"
+    class="fixed inset-0 z-[999] flex items-center justify-center bg-[color:color-mix(in_srgb,var(--foreground)_40%,transparent)] p-6"
     @click.self="emit('close')"
     @keydown.stop="onKeydown"
   >
@@ -58,7 +58,7 @@ onBeforeUnmount(() => previousFocus?.focus());
       role="dialog"
       aria-modal="true"
       aria-labelledby="help-title"
-      class="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl"
+      class="w-full max-w-md space-y-4 rounded-xl bg-[var(--card)] p-6 shadow-xl"
     >
       <h2 id="help-title" class="text-xl font-semibold">Help</h2>
       <p>{{ version }}</p>

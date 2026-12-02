@@ -94,10 +94,10 @@ onBeforeUnmount(() => {
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
-      class="fixed inset-0 z-[999] flex items-start justify-center bg-black/30 backdrop-blur-sm"
+      class="fixed inset-0 z-[999] flex items-start justify-center bg-[color:color-mix(in_srgb,var(--foreground)_30%,transparent)] backdrop-blur-sm"
       @click.self="closePalette"
     >
-      <div class="mt-24 w-full max-w-xl rounded-xl bg-white shadow-xl">
+      <div class="mt-24 w-full max-w-xl rounded-xl bg-[var(--card)] shadow-xl">
         <div class="border-b border-[var(--primary-200)] p-4">
           <label class="sr-only" for="palette-search">Search shortcuts</label>
           <input

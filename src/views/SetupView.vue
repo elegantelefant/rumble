@@ -119,7 +119,7 @@ onMounted(checkStatus);
       <!-- Checking state -->
       <div
         v-if="state === 'checking'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 text-center shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 text-center shadow-sm"
       >
         <div class="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-[var(--primary-200)] border-t-[var(--accent-500)]" />
         <p class="text-[var(--primary-600)]">Checking your setup...</p>
@@ -128,7 +128,7 @@ onMounted(checkStatus);
       <!-- Rumble's local service refused to start or exited -->
       <div
         v-else-if="state === 'no-service'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div>
@@ -138,7 +138,7 @@ onMounted(checkStatus);
             </p>
           </div>
 
-          <p v-if="errorDetail" class="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
             {{ errorDetail }}
           </p>
         </div>
@@ -147,7 +147,7 @@ onMounted(checkStatus);
       <!-- Ollama not installed / not running -->
       <div
         v-else-if="state === 'no-ollama'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div>
@@ -187,12 +187,12 @@ onMounted(checkStatus);
             </li>
           </ol>
 
-          <p v-if="errorDetail" class="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
             {{ errorDetail }}
           </p>
 
           <button
-            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-white transition hover:bg-[var(--accent-600)]"
+            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="checkStatus"
           >
             Check again
@@ -203,7 +203,7 @@ onMounted(checkStatus);
       <!-- Ollama running but no models -->
       <div
         v-else-if="state === 'no-models'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div>
@@ -225,12 +225,12 @@ onMounted(checkStatus);
             </p>
           </div>
 
-          <p v-if="errorDetail" class="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
             {{ errorDetail }}
           </p>
 
           <button
-            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-white transition hover:bg-[var(--accent-600)]"
+            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="checkStatus"
           >
             I've pulled a model — check again
@@ -241,11 +241,11 @@ onMounted(checkStatus);
       <!-- Ready -->
       <div
         v-else-if="state === 'ready'"
-        class="rounded-xl border border-[var(--primary-200)] bg-white p-8 shadow-sm"
+        class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 shadow-sm"
       >
         <div class="space-y-6">
           <div class="text-center">
-            <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-green-100">
+            <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--success)_10%,transparent)]">
               <span class="text-2xl">&#10003;</span>
             </div>
             <h2 class="text-xl font-semibold text-[var(--primary-900)]">You're all set</h2>
@@ -260,13 +260,13 @@ onMounted(checkStatus);
               :key="model.id"
               class="flex items-center gap-2 rounded px-3 py-1.5 text-sm text-[var(--primary-700)]"
             >
-              <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
+              <span class="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
               {{ model.name }}
             </li>
           </ul>
 
           <button
-            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-white transition hover:bg-[var(--accent-600)]"
+            class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="reviewSample"
           >
             Review a sample NDA
@@ -281,7 +281,7 @@ onMounted(checkStatus);
       </div>
 
       <!-- Footer link -->
-      <p class="text-center text-xs text-[var(--primary-400)]">
+      <p class="text-center text-xs text-[var(--muted-foreground)]">
         You can return to this page anytime from Settings.
         <button
           v-if="state !== 'ready'"

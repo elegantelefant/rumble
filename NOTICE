@@ -1,2 +1,6 @@
 Rumble
 Copyright 2026 Elegant Elephant Pte Ltd d.b.a. Elefant
+
+This product bundles the DM Sans typeface (src/assets/fonts/),
+Copyright 2014 The DM Sans Project Authors, licensed under the
+SIL Open Font License 1.1 (src/assets/fonts/DM-Sans-OFL.txt).

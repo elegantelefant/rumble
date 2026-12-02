@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div
-      class="fixed inset-0 z-30 bg-black/40 transition-opacity md:hidden"
+      class="fixed inset-0 z-30 bg-[color:color-mix(in_srgb,var(--foreground)_40%,transparent)] transition-opacity md:hidden"
       v-if="sidebarOpen"
       @click="sidebarOpen = false"
       aria-hidden="true"
