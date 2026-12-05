@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.188"
+    "version": "0.371.189"
   },
   "paths": {
     "/health": {
@@ -16889,17 +16889,16 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Filter by enacted date",
+              "description": "Enactment cutoff: YYYY, YYYY-MM-DD or ISO-8601 datetime. VN/JP support full dates; KR uses the latest amendment's promulgation date, not original enactment. UK/ID/CA support years only. SG, HK, US, AU, MY, PH, KH, TW, TH, IN and other jurisdictions, cases, hansard, news and regulatoryAgencies cannot be filtered by enactment.",
               "title": "Since Enacted"
             },
-            "description": "Filter by enacted date"
+            "description": "Enactment cutoff: YYYY, YYYY-MM-DD or ISO-8601 datetime. VN/JP support full dates; KR uses the latest amendment's promulgation date, not original enactment. UK/ID/CA support years only. SG, HK, US, AU, MY, PH, KH, TW, TH, IN and other jurisdictions, cases, hansard, news and regulatoryAgencies cannot be filtered by enactment."
           },
           {
             "name": "since_indexed",
@@ -16927,15 +16926,16 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Enactment cutoff: YYYY, YYYY-MM-DD or ISO-8601 datetime. VN/JP support full dates; KR uses the latest amendment's promulgation date, not original enactment. UK/ID/CA support years only. SG, HK, US, AU, MY, PH, KH, TW, TH, IN and other jurisdictions, cases, hansard, news and regulatoryAgencies cannot be filtered by enactment.",
               "title": "Until Enacted"
-            }
+            },
+            "description": "Enactment cutoff: YYYY, YYYY-MM-DD or ISO-8601 datetime. VN/JP support full dates; KR uses the latest amendment's promulgation date, not original enactment. UK/ID/CA support years only. SG, HK, US, AU, MY, PH, KH, TW, TH, IN and other jurisdictions, cases, hansard, news and regulatoryAgencies cannot be filtered by enactment."
           },
           {
             "name": "until_indexed",
@@ -45302,7 +45302,7 @@
         "properties": {
           "email": {
             "type": "string",
-            "minLength": 1,
+            "format": "email",
             "title": "Email"
           },
           "checklist": {
