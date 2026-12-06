@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.189"
+    "version": "0.371.191"
   },
   "paths": {
     "/health": {
@@ -9437,7 +9437,7 @@
           "chat"
         ],
         "summary": "Stream Response",
-        "description": "Stream chat message response.\n\n**Content negotiation:** Set `Accept: text/event-stream` for SSE format,\notherwise defaults to `application/x-ndjson`.\n\n**Chunk lifecycle:**\n\n| type            | value                  | description                        |\n|-----------------|------------------------|------------------------------------|\n| `status`        | status string          | Processing status updates          |\n| `delta`         | partial text           | Incremental assistant response     |\n| `thinking`      | partial thinking text  | Model reasoning tokens             |\n| `served_model`  | tier label string      | Model tier that served the response |\n| `message_saved` | `{message_id, ...}`    | Saved assistant message id         |\n| `currency_status` | `clean`, `needs_repair` or `unchecked` | Answer currency check: no flagged claims, claims needing repair, or check not completed |\n| `currency_verdicts` | array of findings | Display-safe currency and citation findings; emitted when findings are available |\n| `answer_provenance` | array of paragraph sources | Where each answer paragraph comes from; emitted when provenance is available |\n| `done`          | `\"completed\"`          | Stream finished                    |\n| `error`         | `{code, message}`      | Structured failure (terminal)      |\n\nOther chunk types may appear. Ignore any type you do not recognise.\n\n**`currency_verdicts` value:** Each array item has these fields:\n- `span`: Citation or claim text that the finding concerns.\n- `correctedFrom`: Original citation span replaced by a correction, or null when unchanged.\n- `status`: Finding outcome: `clean`, `contradicted`, `unverified` or `updated`.\n- `verification`: Verification outcome: `verified`, `unverified` or `updated`.\n- `evidence`: Supporting evidence or explanation of the finding, or null when unavailable.\n- `checkedOn`: Date of the check, in ISO 8601 format (`YYYY-MM-DD`).\n- `factsDate`: The turn's facts date used for this check, or null for current law.\n- `changedOn`: The start date of the first version after the one in force on the facts date, or null when none is known or no facts date was set.\n- `noteStart`: The inclusive character offset of the appended facts-date note in the returned text, or null when no note was appended.\n- `noteEnd`: The exclusive character offset of the appended facts-date note in the returned text, or null when no note was appended.\n- `jurisdiction`: Jurisdiction code used for the check, or an empty string when unspecified.\n\n**`answer_provenance` value:** Each array item has these fields:\n- `paragraph`: Zero-based line number in the answer text where the paragraph starts.\n- `kind`: Where the paragraph's content comes from: `corpus` (the Elefant legal library), `official_source`, `web`, `model_reasoning` (no matching source) or `not_verified` (a check flagged it).\n\nEvery successful stream ends with exactly one `done`. On failure the\nterminal event is a structured `error` and `done` is NOT emitted.\n`code` is one of the stable `StreamErrorCode` values; `message` is\nuser-safe (no exception repr or stack fragments).\n\n**One turn at a time:** a send into a chat that is still generating is\nrefused with `409 TURN_ALREADY_RUNNING` before anything is persisted or\ncharged. Wait for the running turn to finish, then send again.",
+        "description": "Stream chat message response.\n\n**Content negotiation:** Set `Accept: text/event-stream` for SSE format,\notherwise defaults to `application/x-ndjson`.\n\n**Chunk lifecycle:**\n\n| type            | value                  | description                        |\n|-----------------|------------------------|------------------------------------|\n| `turn_started`  | `{turn_id}`            | Turn identifier to use with `POST /chats/{id}/turns/{turn_id}/cancel` |\n| `status`        | status string          | Processing status updates          |\n| `delta`         | partial text           | Incremental assistant response     |\n| `thinking`      | partial thinking text  | Model reasoning tokens             |\n| `served_model`  | tier label string      | Model tier that served the response |\n| `message_saved` | `{message_id, ...}`    | Saved assistant message id         |\n| `currency_status` | `clean`, `needs_repair` or `unchecked` | Answer currency check: no flagged claims, claims needing repair, or check not completed |\n| `currency_verdicts` | array of findings | Display-safe currency and citation findings; emitted when findings are available |\n| `answer_provenance` | array of paragraph sources | Where each answer paragraph comes from; emitted when provenance is available |\n| `done`          | `\"completed\"`          | Stream finished                    |\n| `error`         | `{code, message}`      | Structured failure (terminal)      |\n\nOther chunk types may appear. Ignore any type you do not recognise.\n\n**`currency_verdicts` value:** Each array item has these fields:\n- `span`: Citation or claim text that the finding concerns.\n- `correctedFrom`: Original citation span replaced by a correction, or null when unchanged.\n- `status`: Finding outcome: `clean`, `contradicted`, `unverified` or `updated`.\n- `verification`: Verification outcome: `verified`, `unverified` or `updated`.\n- `evidence`: Supporting evidence or explanation of the finding, or null when unavailable.\n- `checkedOn`: Date of the check, in ISO 8601 format (`YYYY-MM-DD`).\n- `factsDate`: The turn's facts date used for this check, or null for current law.\n- `changedOn`: The start date of the first version after the one in force on the facts date, or null when none is known or no facts date was set.\n- `noteStart`: The inclusive character offset of the appended facts-date note in the returned text, or null when no note was appended.\n- `noteEnd`: The exclusive character offset of the appended facts-date note in the returned text, or null when no note was appended.\n- `jurisdiction`: Jurisdiction code used for the check, or an empty string when unspecified.\n\n**`answer_provenance` value:** Each array item has these fields:\n- `paragraph`: Zero-based line number in the answer text where the paragraph starts.\n- `kind`: Where the paragraph's content comes from: `corpus` (the Elefant legal library), `official_source`, `web`, `model_reasoning` (no matching source) or `not_verified` (a check flagged it).\n\nEvery successful stream ends with exactly one `done`. On failure the\nterminal event is a structured `error` and `done` is NOT emitted.\n`code` is one of the stable `StreamErrorCode` values; `message` is\nuser-safe (no exception repr or stack fragments).\n\n**One turn at a time:** a send into a chat that is still generating is\nrefused with `409 TURN_ALREADY_RUNNING` before anything is persisted or\ncharged. Wait for the running turn to finish, then send again.",
         "operationId": "stream_response",
         "parameters": [
           {
@@ -10275,7 +10275,7 @@
           "chat"
         ],
         "summary": "Cancel Chat Turn",
-        "description": "Cancel an in-flight answer (#1482).\n\nThis is the explicit signal the system previously lacked: closing the\nsocket is NOT a cancel (a dropped connection must still run to completion\nand stay recoverable \u2014 #1231/#1224), so Stop has to say so out loud. The\nturn row is flipped to 'cancelled'; the live stream \u2014 which usually runs on\na different instance, prod being maxScale=4 \u2014 sees that on its next\ncancellation poll and stops pulling tokens.\n\nBilling (owner ruling, see `services/chat_turn_cancel.cancel_turn`): the\ncharge is reversed only while no assistant token has reached the client.\n\nIdempotent \u2014 a second cancel returns the turn's real status with\n`refunded=false` rather than refunding twice or failing. 404 when the turn\nis unknown or belongs to another chat.",
+        "description": "Cancel an in-flight Ask Elf answer.\n\nRequires a user-owned key with `write:chats` scope. Only the chat owner\nmay cancel its turns. Read `turn_id` from the stream's `turn_started`\nframe, then send this request to stop generation. Closing the stream\nconnection alone does not cancel the turn.\n\nCredits and the monthly quota unit are refunded only before any answer\ntext is delivered, including saved or repaired answers. A repeat cancel\nreturns the turn's actual status with `refunded=false`; a turn that has\nalready completed or failed keeps that status. Returns 404 for an unknown\nor inaccessible chat, or an unknown turn or one belonging to another chat.",
         "operationId": "cancel_chat_turn",
         "parameters": [
           {
@@ -10340,7 +10340,7 @@
           }
         },
         "x-stability": "best-effort",
-        "x-consumer": "fe"
+        "x-consumer": "partner"
       }
     },
     "/api/v1/chats/{chat_id}/messages/{message_id}/feedback": {
@@ -37488,7 +37488,7 @@
           "refunded": {
             "type": "boolean",
             "title": "Refunded",
-            "description": "True when this call reversed the turn's credits and/or its monthly quota unit \u2014 only possible before the first assistant token."
+            "description": "True when this call reversed the turn's credits and/or its monthly quota unit; false after any answer text is delivered or on repeat cancellation."
           }
         },
         "additionalProperties": false,
@@ -37498,7 +37498,7 @@
           "refunded"
         ],
         "title": "ChatTurnCancelResponse",
-        "description": "Result of an explicit user cancel (#1482).\n\n`status` is the turn's real terminal status, so a cancel that lost the\nrace to a completing turn reports 'completed' rather than pretending.\n`refunded` is True only on the call that actually reversed the charge \u2014\na repeat cancel is a no-op, never a second refund."
+        "description": "Result of cancelling an Ask Elf turn.\n\n`status` is the turn's real terminal status, so a cancel that lost the\nrace to a completing turn reports 'completed' rather than pretending.\n`refunded` is True only on the call that actually reversed the charge \u2014\na repeat cancel is a no-op, never a second refund."
       },
       "ChatTurnState": {
         "properties": {
@@ -56686,7 +56686,8 @@
             "enum": [
               "default",
               "legislation",
-              "commencement"
+              "commencement",
+              "case"
             ],
             "title": "Kind"
           },
@@ -56723,6 +56724,7 @@
             "type": "string",
             "enum": [
               "es_pit",
+              "es_cases",
               "commencement",
               "followed_version"
             ],
