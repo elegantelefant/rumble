@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.191"
+    "version": "0.371.195"
   },
   "paths": {
     "/health": {
@@ -16879,7 +16879,7 @@
           "documents"
         ],
         "summary": "Get Legal Recent",
-        "description": "Get feed of recently added legal resources.\n\nDefaults to the last 30 days of indexed documents when no timestamp is supplied,\ncapped at now() so far-future \"still in force\" sentinel dates never surface.",
+        "description": "Read recently indexed legal sources with date, document-type and jurisdiction filters. Defaults to the last 30 days, capped at now; pass nextCursor as cursor to page forward. API keys require read:corpus. This read costs no credits.",
         "operationId": "get_legal_recent",
         "parameters": [
           {
@@ -16951,8 +16951,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Upper indexed-date bound; defaults to now",
               "title": "Until Indexed"
-            }
+            },
+            "description": "Upper indexed-date bound; defaults to now"
           },
           {
             "name": "doc_type",
@@ -16967,8 +16969,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Legal source type to include, such as legislation or cases",
               "title": "Doc Type"
-            }
+            },
+            "description": "Legal source type to include, such as legislation or cases"
           },
           {
             "name": "jurisdiction",
@@ -16983,8 +16987,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Jurisdiction code to include, such as my or sg",
               "title": "Jurisdiction"
-            }
+            },
+            "description": "Jurisdiction code to include, such as my or sg"
           },
           {
             "name": "limit",
@@ -16994,9 +17000,11 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
+              "description": "Page size, from 1 to 100 sources",
               "default": 20,
               "title": "Limit"
-            }
+            },
+            "description": "Page size, from 1 to 100 sources"
           },
           {
             "name": "cursor",
@@ -17011,8 +17019,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Opaque nextCursor from the previous page; omit for the first page",
               "title": "Cursor"
-            }
+            },
+            "description": "Opaque nextCursor from the previous page; omit for the first page"
           }
         ],
         "responses": {
@@ -17058,7 +17068,7 @@
           }
         },
         "x-stability": "stable",
-        "x-consumer": "fe"
+        "x-consumer": "partner"
       }
     },
     "/api/v1/legislation/changes": {
@@ -17067,7 +17077,7 @@
           "documents"
         ],
         "summary": "List Legislation Changes",
-        "description": "Tier 1 pull API (agent_docs/2026-07-16-legislative-alerts-tier3-plan.md,\nWave 5): legislation changes recorded in the alerts ledger since `since`,\nor straight from `cursor` to page forward.\n\nA thin read over `legislation_change` \u2014 Wave 2's hourly diff job is the\nonly writer; this never re-diffs ES/GCS and never mutates.\n\nEntitlement gate: `require_full_seat` (this router's own dependency) only\nexcludes `mammoth_staff` seats \u2014 every other caller, paid or free, passed\nwith no check that the org actually bought this separately-sold API tier.\n`ensure_legislation_changes_entitlement` closes that gap (403 for both a\nservice-principal API key and a logged-in human JWT); the MCP tool twin\n(`ai/mcp_server.py`'s `list_legislation_changes`) calls the same function\nso the two surfaces cannot diverge.\n\n`cursor`, not `since`, pages forward. The diff job's whole tick writes\ninside one transaction (see `services/legislation_alerts.run_diff`), and\nPostgres `now()` is transaction-start time, so a batch of changes\nroutinely shares one identical `first_seen_at`. Feeding a bare\n`first_seen_at` back as `since` would silently drop every row tied with\nit past the first page's cut; `cursor` instead carries `(first_seen_at,\nchange_key)` and does an exact keyset comparison \u2014 see\n`LegislationChangeRepository.since`'s docstring.\n\nSession choice: `legislation_change` carries no RLS (org-agnostic corpus\ndata, granted a standing SELECT to the app role directly \u2014 see migration\n`2026_07_16_legislation_alerts`), so this opens `tenant_session` as a\ncontext manager rather than injecting `Depends(get_tenant_session)`. The\nlatter's `get_current_user` sub-dependency unconditionally 403s a\nservice-principal (org-bound API key, `user_id=None`) caller \u2014 exactly\nthe Tier-1 API-tier consumer this endpoint exists to serve (ADR-0003).\nThe RLS GUC `tenant_session` sets is an inert no-op against this\nparticular table (see `dependencies/repos.py`'s own rationale for\ndefensively setting it on non-RLS tables); using it anyway keeps every\nDB-touching route in this codebase on the same session-opening idiom.",
+        "description": "Read recorded legislation changes since a cutoff or page forward with nextCursor. API keys require read:corpus; the same plan and seat entitlement checks as the web apply, returning 403 when access is unavailable. This read costs no credits.",
         "operationId": "list_legislation_changes",
         "parameters": [
           {
@@ -17102,10 +17112,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Opaque page-forward token from a previous response's next_cursor. Supersedes `since` when both are given.",
+              "description": "Opaque page-forward token from a previous response's nextCursor. Supersedes `since` when both are given.",
               "title": "Cursor"
             },
-            "description": "Opaque page-forward token from a previous response's next_cursor. Supersedes `since` when both are given."
+            "description": "Opaque page-forward token from a previous response's nextCursor. Supersedes `since` when both are given."
           },
           {
             "name": "jurisdiction",
@@ -17133,11 +17143,11 @@
               "type": "integer",
               "maximum": 500,
               "minimum": 1,
-              "description": "Page size, 1-500. Out-of-range values 422 here (the MCP tool twin clamps into range instead of erroring \u2014 see its docstring).",
+              "description": "Page size, 1-500; out-of-range values return 422.",
               "default": 100,
               "title": "Limit"
             },
-            "description": "Page size, 1-500. Out-of-range values 422 here (the MCP tool twin clamps into range instead of erroring \u2014 see its docstring)."
+            "description": "Page size, 1-500; out-of-range values return 422."
           }
         ],
         "responses": {
@@ -17191,7 +17201,7 @@
             "ApiKeyAuth": []
           }
         ],
-        "x-consumer": "fe"
+        "x-consumer": "partner"
       }
     },
     "/api/v1/corpus/{legis_id}": {
@@ -17360,7 +17370,7 @@
           "documents"
         ],
         "summary": "Get Legal Timeline",
-        "description": "Get version history for a legal document.",
+        "description": "Read the version history of a legal source, including language renditions where available. API keys require read:corpus. This read costs no credits.",
         "operationId": "get_legal_timeline",
         "parameters": [
           {
@@ -17369,8 +17379,10 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "Legal source identifier whose version history to read",
               "title": "Legis Id"
-            }
+            },
+            "description": "Legal source identifier whose version history to read"
           }
         ],
         "responses": {
@@ -17419,7 +17431,7 @@
           }
         },
         "x-stability": "stable",
-        "x-consumer": "fe"
+        "x-consumer": "partner"
       }
     },
     "/api/v1/corpus/{legis_id}/connections": {
@@ -43934,6 +43946,17 @@
             "title": "Answer",
             "description": "The cited answer."
           },
+          "answerConfidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerConfidenceLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lower of the confidence computed from answer provenance and the model's stated confidence: `high`, `medium` or `not_verified`. Null when neither is available, for an off-topic redirect, or while `partial` is true."
+          },
           "verificationRecords": {
             "items": {
               "additionalProperties": true,
@@ -44666,6 +44689,10 @@
           "search-us_de_legislation",
           "search-us_ma_legislation",
           "search-us_ny_legislation",
+          "search-us_tx_legislation",
+          "search-us_nc_legislation",
+          "search-us_nj_legislation",
+          "search-us_pa_legislation",
           "search-in_cases_v2",
           "search-in_legislation",
           "search-in_regulatory",
@@ -47184,7 +47211,8 @@
               "$ref": "#/components/schemas/RecentFeedItem"
             },
             "type": "array",
-            "title": "Results"
+            "title": "Results",
+            "description": "Legal sources in this page of the recent feed"
           },
           "nextCursor": {
             "anyOf": [
@@ -47195,11 +47223,13 @@
                 "type": "null"
               }
             ],
-            "title": "Nextcursor"
+            "title": "Nextcursor",
+            "description": "Opaque token to pass as cursor for the next page; null when pagination has ended"
           },
           "total": {
             "type": "integer",
             "title": "Total",
+            "description": "Total number of sources matching the feed filters",
             "default": 0
           }
         },
@@ -48976,14 +49006,16 @@
         "properties": {
           "legisId": {
             "type": "string",
-            "title": "Legisid"
+            "title": "Legisid",
+            "description": "Legal source identifier whose timeline was requested"
           },
           "timeline": {
             "items": {
               "$ref": "#/components/schemas/TimelineEntry"
             },
             "type": "array",
-            "title": "Timeline"
+            "title": "Timeline",
+            "description": "Available dated versions and language renditions in chronological order"
           }
         },
         "additionalProperties": false,
@@ -48998,11 +49030,13 @@
         "properties": {
           "changeKey": {
             "type": "string",
-            "title": "Changekey"
+            "title": "Changekey",
+            "description": "Stable identifier of the deduplicated change"
           },
           "source": {
             "type": "string",
-            "title": "Source"
+            "title": "Source",
+            "description": "Change source: es_pit for an indexed version, or commencement"
           },
           "legisId": {
             "anyOf": [
@@ -49037,15 +49071,18 @@
                 "type": "null"
               }
             ],
-            "title": "Version"
+            "title": "Version",
+            "description": "Version marker for the changed document; null when unavailable"
           },
           "jurisdiction": {
             "type": "string",
-            "title": "Jurisdiction"
+            "title": "Jurisdiction",
+            "description": "Jurisdiction code of the changed legislation"
           },
           "title": {
             "type": "string",
-            "title": "Title"
+            "title": "Title",
+            "description": "Title of the changed legislation"
           },
           "url": {
             "anyOf": [
@@ -49056,11 +49093,13 @@
                 "type": "null"
               }
             ],
-            "title": "Url"
+            "title": "Url",
+            "description": "Source link for the change; null when unavailable"
           },
           "changeType": {
             "type": "string",
-            "title": "Changetype"
+            "title": "Changetype",
+            "description": "Kind of change: new_version or commencement"
           },
           "eventDate": {
             "anyOf": [
@@ -49072,12 +49111,14 @@
                 "type": "null"
               }
             ],
-            "title": "Eventdate"
+            "title": "Eventdate",
+            "description": "Date of the change event; null when unavailable"
           },
           "firstSeenAt": {
             "type": "string",
             "format": "date-time",
-            "title": "Firstseenat"
+            "title": "Firstseenat",
+            "description": "Date and time this change was first recorded"
           }
         },
         "additionalProperties": false,
@@ -49217,7 +49258,8 @@
               "$ref": "#/components/schemas/LegislationChangeItem"
             },
             "type": "array",
-            "title": "Results"
+            "title": "Results",
+            "description": "Recorded legislation changes in this page"
           },
           "nextCursor": {
             "anyOf": [
@@ -49228,7 +49270,8 @@
                 "type": "null"
               }
             ],
-            "title": "Nextcursor"
+            "title": "Nextcursor",
+            "description": "Opaque token to pass as cursor to page forward; null when this page has no results"
           }
         },
         "additionalProperties": false,
@@ -53835,7 +53878,8 @@
         "properties": {
           "legisId": {
             "type": "string",
-            "title": "Legisid"
+            "title": "Legisid",
+            "description": "Legal source identifier to use when retrieving the document"
           },
           "title": {
             "anyOf": [
@@ -53846,7 +53890,8 @@
                 "type": "null"
               }
             ],
-            "title": "Title"
+            "title": "Title",
+            "description": "Source title; null when unavailable"
           },
           "enactedDate": {
             "anyOf": [
@@ -53858,7 +53903,8 @@
                 "type": "null"
               }
             ],
-            "title": "Enacteddate"
+            "title": "Enacteddate",
+            "description": "Enactment date; null when unavailable"
           },
           "indexedDate": {
             "anyOf": [
@@ -53870,7 +53916,8 @@
                 "type": "null"
               }
             ],
-            "title": "Indexeddate"
+            "title": "Indexeddate",
+            "description": "Date and time the source was indexed; null when unavailable"
           },
           "jurisdiction": {
             "anyOf": [
@@ -53881,7 +53928,8 @@
                 "type": "null"
               }
             ],
-            "title": "Jurisdiction"
+            "title": "Jurisdiction",
+            "description": "Jurisdiction code, such as my or sg; null when unavailable"
           },
           "docType": {
             "anyOf": [
@@ -53892,7 +53940,8 @@
                 "type": "null"
               }
             ],
-            "title": "Doctype"
+            "title": "Doctype",
+            "description": "Legal source type, such as legislation or cases; null when unavailable"
           }
         },
         "additionalProperties": false,
@@ -57331,6 +57380,10 @@
           "US_DE",
           "US_MA",
           "US_NY",
+          "US_TX",
+          "US_NC",
+          "US_NJ",
+          "US_PA",
           "IN",
           "JP",
           "KR",
@@ -59166,12 +59219,14 @@
                 "type": "null"
               }
             ],
-            "title": "Title"
+            "title": "Title",
+            "description": "Source title for this version; null when unavailable"
           },
           "effectiveDate": {
             "type": "string",
             "format": "date",
-            "title": "Effectivedate"
+            "title": "Effectivedate",
+            "description": "Date this version took effect"
           },
           "endDate": {
             "anyOf": [
@@ -59183,7 +59238,8 @@
                 "type": "null"
               }
             ],
-            "title": "Enddate"
+            "title": "Enddate",
+            "description": "Last effective date for this version; null when no end is recorded"
           },
           "status": {
             "anyOf": [
@@ -59193,7 +59249,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Recorded legal status of this version; null when unavailable"
           },
           "language": {
             "anyOf": [
@@ -59205,7 +59262,7 @@
               }
             ],
             "title": "Language",
-            "description": "ISO 639-1. Set means this entry is a language rendition of the provision (gh#2225); a reader partitions on it \u2014 set = rendition, None = version row."
+            "description": "ISO 639-1. Set means this entry is a language rendition of the provision rather than a version row; null identifies a version row."
           },
           "translationStatus": {
             "anyOf": [
@@ -59229,7 +59286,7 @@
               }
             ],
             "title": "Contentsha256",
-            "description": "sha256 of the version's text (gh#2716). Consecutive entries sharing one hash are one text re-emitted, not an amendment, and a reader collapses the run. None where the index maps no hash, and None never groups."
+            "description": "SHA-256 of the version's text. Consecutive entries sharing one hash are one text re-emitted, not an amendment, and a reader collapses the run. None where the index maps no hash, and None never groups."
           }
         },
         "additionalProperties": false,
