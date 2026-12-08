@@ -85,11 +85,21 @@ def _secure_remove(path: Path) -> None:
     path.unlink()
 
 
+def _apply_cipher_pragmas(conn, prefix="") -> None:
+    """Pin the SQLCipher 4 format before reading or exporting encrypted pages."""
+    conn.execute(f"PRAGMA {prefix}cipher_compatibility = 4")
+    conn.execute(f"PRAGMA {prefix}kdf_iter = 256000")
+    conn.execute(f"PRAGMA {prefix}cipher_page_size = 4096")
+    conn.execute(f"PRAGMA {prefix}cipher_hmac_algorithm = HMAC_SHA512")
+    conn.execute(f"PRAGMA {prefix}cipher_kdf_algorithm = PBKDF2_HMAC_SHA512")
+
+
 def _keyed_connection(path: Path, key: str):
     connection = sqlite3.connect(str(path))
     try:
         # First SQL statement; key is validated hex, never passed through aiosqlite's SQL logger.
         connection.execute(f"PRAGMA key = \"x'{key}'\"")
+        _apply_cipher_pragmas(connection)
         if not connection.execute("PRAGMA cipher_version").fetchone():
             raise RuntimeError("SQLCipher is unavailable")
         connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
@@ -110,6 +120,7 @@ def _migrate_plaintext(path: Path, key: str, backup: Path) -> None:
             source.execute("PRAGMA journal_mode=DELETE")
             version = source.execute("PRAGMA user_version").fetchone()[0]
             source.execute("ATTACH DATABASE ? AS encrypted KEY ?", (str(encrypted), f"x'{key}'"))
+            _apply_cipher_pragmas(source, prefix="encrypted.")
             source.execute("SELECT sqlcipher_export('encrypted')")
             source.execute(f"PRAGMA encrypted.user_version = {version}")
             source.commit()

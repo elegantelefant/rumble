@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use rand_core::RngCore;
 use reqwest::Client;
 use tauri::image::Image;
 use tauri::ipc::Channel;
@@ -901,11 +902,9 @@ fn resolve_database_key(
         Ok(_) => Err("Invalid database key in system keychain".into()),
         Err(keyring::Error::NoEntry) if holds_encrypted_database(data_dir) => Err(DB_KEY_MISSING_MESSAGE.into()),
         Err(keyring::Error::NoEntry) => {
-            // Each first byte is unmasked OS randomness from UUID v4; version/variant
-            // bits occur elsewhere. Collect 32 independent random bytes, encoded as hex.
-            let key: String = (0..32)
-                .map(|_| format!("{:02x}", Uuid::new_v4().as_bytes()[0]))
-                .collect();
+            let mut bytes = [0u8; 32];
+            rand_core::OsRng.fill_bytes(&mut bytes);
+            let key = hex::encode(bytes);
             store(&key)?;
             Ok(key)
         }
@@ -3688,6 +3687,17 @@ mod tests {
             Ok(())
         });
         (result, stored)
+    }
+
+    #[test]
+    fn osrng_secret_is_minted_distinct() {
+        let first = resolve_with_no_entry(None).0.unwrap();
+        let second = resolve_with_no_entry(None).0.unwrap();
+        for key in [&first, &second] {
+            assert_eq!(key.len(), 64);
+            assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+        assert_ne!(first, second);
     }
 
     #[test]

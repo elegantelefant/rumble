@@ -8,8 +8,9 @@ from contextlib import closing
 
 import pytest
 import pytest_asyncio
-from services import db
 from sqlcipher3 import dbapi2 as cipher
+
+from services import db
 
 # Opens a WAL database, reads it, says so, and keeps it open until stdin closes.
 HOLD_OPEN = (
@@ -326,3 +327,55 @@ async def test_migration_refuses_while_another_process_holds_the_plaintext_datab
         holder.wait()
     with closing(sqlite3.connect(path)) as plain:
         assert plain.execute("SELECT * FROM legacy").fetchall() == [("keep while shared",)]
+
+
+@pytest.mark.parametrize("migrate", [False, True], ids=["open", "migrate"])
+def test_sqlcipher_four_pragmas_precede_encrypted_reads_and_export(tmp_path, monkeypatch, database_key, migrate):
+    path = tmp_path / "rumble.db"
+    if migrate:
+        with closing(sqlite3.connect(path)) as plain:
+            plain.execute("CREATE TABLE legacy (content TEXT)")
+            plain.execute("INSERT INTO legacy VALUES ('preserved')")
+            plain.commit()
+
+    settings = {
+        "cipher_compatibility": "4",
+        "kdf_iter": "256000",
+        "cipher_page_size": "4096",
+        "cipher_hmac_algorithm": "HMAC_SHA512",
+        "cipher_kdf_algorithm": "PBKDF2_HMAC_SHA512",
+    }
+    checked = []
+
+    class CheckedConnection(cipher.Connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.statements = []
+
+        def execute(self, sql, *args, **kwargs):
+            if sql in ("SELECT count(*) FROM sqlite_master", "SELECT sqlcipher_export('encrypted')"):
+                prefix = "encrypted." if "sqlcipher_export" in sql else ""
+                expected = [f"PRAGMA {prefix}{name} = {value}" for name, value in settings.items()]
+                # Explicit pins must immediately follow KEY/ATTACH, before encrypted page access.
+                key_index = next(i for i, statement in enumerate(self.statements)
+                                 if statement.startswith(("PRAGMA key", "ATTACH DATABASE")))
+                assert self.statements[key_index + 1:key_index + 6] == expected
+                for name, value in settings.items():
+                    if name != "cipher_compatibility":  # Setter only; other four expose the format.
+                        actual = super().execute(f"PRAGMA {prefix}{name}").fetchone()[0]
+                        assert str(actual) == value
+                checked.append(prefix)
+            self.statements.append(sql)
+            return super().execute(sql, *args, **kwargs)
+
+    connect = cipher.connect
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *args, **kwargs: connect(
+        *args, factory=CheckedConnection, **kwargs))
+    with closing(db._open_database(path, database_key)) as opened:
+        if migrate:
+            assert opened.execute("SELECT content FROM legacy").fetchall() == [("preserved",)]
+    assert "" in checked
+    assert ("encrypted." in checked) == migrate
+    # Verify that the resulting file opens again with the pinned format.
+    with closing(db._keyed_connection(path, database_key)) as reopened:
+        assert str(reopened.execute("PRAGMA cipher_page_size").fetchone()[0]) == "4096"
