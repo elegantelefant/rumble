@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.205"
+    "version": "0.371.206"
   },
   "paths": {
     "/health": {
@@ -39103,7 +39103,7 @@
           "verdict": {
             "type": "string",
             "title": "Verdict",
-            "description": "Terse verdict for the citation report: 'Verified (corpus)', 'Mismatch: citation belongs to a different case', 'Cannot check here: the library holds judgments that cite this, not the judgment itself', 'Found online, unverified: <source>', 'Not found in corpus \u2014 unverified', or 'Not found \u2014 likely hallucinated' (reserved for a positive fabrication signal).",
+            "description": "Terse verdict for the citation report: 'Verified (corpus)', 'Mismatch: citation belongs to a different case', 'Cannot check here: the library holds judgments that cite this, not the judgment itself', 'Found online, unverified: <source>', or 'Not found in the corpus' (for citations not held in the corpus; match on machine-readable `status` or `checks.found.state` rather than verdict text).",
             "default": ""
           },
           "formatNote": {
