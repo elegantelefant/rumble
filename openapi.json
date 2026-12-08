@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.195"
+    "version": "0.371.205"
   },
   "paths": {
     "/health": {
@@ -6186,111 +6186,6 @@
           },
           "401": {
             "description": "Authentication failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "x-stability": "best-effort",
-        "x-consumer": "fe"
-      }
-    },
-    "/api/v1/notifications/send": {
-      "post": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Send",
-        "description": "Send a notification to a user in the same org.",
-        "operationId": "send",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationSendRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/RequestAssignedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestReassignedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestCompletedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestFailedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestCancelledNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestStartedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestPickedUpNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestAwaitingReviewNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RequestCommentedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/LegislationChangedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/IntakeUploadedNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/AnnouncementNotification"
-                    },
-                    {
-                      "$ref": "#/components/schemas/UnknownNotification"
-                    }
-                  ],
-                  "title": "Response Send Api V1 Notifications Send Post"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Feature not enabled or insufficient permissions",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
@@ -29690,6 +29585,1023 @@
         "x-stability": "best-effort",
         "x-consumer": "fe"
       }
+    },
+    "/api/v1/compliance/programmes": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Create Compliance Programme",
+        "description": "Create a compliance programme in draft status for the caller's organisation.",
+        "operationId": "create_compliance_programme",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceProgrammeCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceProgrammeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      },
+      "get": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "List Compliance Programmes",
+        "description": "List compliance programmes belonging to the caller's organisation.",
+        "operationId": "list_compliance_programmes",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceProgrammeListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}": {
+      "get": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Get Compliance Programme",
+        "description": "Fetch one compliance programme, its risks, controls, and verified SHA-256 evidence log.",
+        "operationId": "get_compliance_programme",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceProgrammeDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      },
+      "patch": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Update Compliance Programme",
+        "description": "Update mutable compliance programme metadata (adoption runs via /adopt).",
+        "operationId": "update_compliance_programme",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceProgrammeUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceProgrammeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/adopt": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Adopt Compliance Programme",
+        "description": "Adopt a draft compliance programme, record the SHA-256 chain head, and email it.",
+        "operationId": "adopt_compliance_programme",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceProgrammeAdoptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceProgrammeAdoptResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of this resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/risks": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Create Compliance Risk",
+        "description": "Add a risk entry to a compliance programme.",
+        "operationId": "create_compliance_risk",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceRiskCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRiskResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/risks/{risk_id}": {
+      "patch": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Update Compliance Risk",
+        "description": "Update a risk entry in a compliance programme.",
+        "operationId": "update_compliance_risk",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          },
+          {
+            "name": "risk_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Risk Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceRiskUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRiskResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/controls": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Create Compliance Control",
+        "description": "Add a control procedure to a compliance programme.",
+        "operationId": "create_compliance_control",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceControlCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceControlResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/controls/{control_id}": {
+      "patch": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Update Compliance Control",
+        "description": "Update a control procedure in a compliance programme.",
+        "operationId": "update_compliance_control",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          },
+          {
+            "name": "control_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Control Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceControlUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceControlResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/evidence": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Append Compliance Evidence",
+        "description": "Append one insert-only SHA-256 chained evidence entry under a per-programme lock.",
+        "operationId": "append_compliance_evidence",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceEvidenceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/word-pack": {
+      "get": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Export Compliance Word Pack",
+        "description": "Export the compliance programme, registers, and SHA-256 log as a Word (.docx) pack.",
+        "operationId": "export_compliance_word_pack",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compliance programme Word pack (.docx)",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/break-glass/orgs/{target_org_id}/programmes/{programme_id}": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Break Glass Compliance Programme",
+        "description": "Logged emergency platform-admin read of a customer's compliance evidence log.",
+        "operationId": "break_glass_compliance_programme",
+        "parameters": [
+          {
+            "name": "target_org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Target Org Id"
+            }
+          },
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceBreakGlassRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceBreakGlassResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
     }
   },
   "components": {
@@ -31010,7 +31922,7 @@
             },
             "type": "array",
             "title": "Verificationrecords",
-            "description": "Verification ladder record for each citation occurrence in the final answer, projected from completed checks; empty when there are no citations or the result predates verification records."
+            "description": "Verification results for each citation occurrence in the final answer, projected from completed checks; empty when there are no citations or the result predates verification records."
           },
           "currencyVerdicts": {
             "items": {
@@ -36898,6 +37810,17 @@
             "description": "On `/chats/{id}/stream`, when true lets Ask Elf run in-depth research for this turn on plans that include it; ignored by `/chats/{id}/message`. Defaults to false.",
             "default": false
           },
+          "responseMode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "fast",
+              "deep"
+            ],
+            "title": "Responsemode",
+            "description": "On `/chats/{id}/stream`, controls retrieval speed versus depth: `auto` uses the fast path for pinpoint and simple single-authority lookups and full grading otherwise, `fast` skips routing when jurisdiction is known and skips per-document relevance grading, and `deep` always runs full routing and grading. Ignored by `/chats/{id}/message`. Defaults to `auto`.",
+            "default": "auto"
+          },
           "model": {
             "type": "string",
             "title": "Model",
@@ -36917,7 +37840,7 @@
               }
             ],
             "title": "Briefcasedocids",
-            "description": "Legal document IDs (legisIds) to include as RAG context"
+            "description": "Legal document IDs (legisIds) whose contents inform the answer."
           },
           "briefcaseFacets": {
             "anyOf": [
@@ -36974,7 +37897,7 @@
               }
             ],
             "title": "Jurisdiction",
-            "description": "Optional jurisdiction to scope RAG retrieval to (human label, e.g. 'Singapore', or a country name for 'Other'). Absent/unrecognised = the model infers jurisdiction from the query (today's behaviour)."
+            "description": "Optional jurisdiction to limit the legal sources searched (human label, e.g. 'Singapore', or a country name for 'Other'). Absent/unrecognised = the model infers jurisdiction from the query (today's behaviour)."
           }
         },
         "additionalProperties": false,
@@ -37138,6 +38061,28 @@
             "type": "string",
             "title": "Provision",
             "default": ""
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "legisId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legisid"
           }
         },
         "additionalProperties": false,
@@ -37807,7 +38752,7 @@
             },
             "type": "array",
             "title": "Verificationrecords",
-            "description": "Verification ladder record for each citation occurrence in the checked text."
+            "description": "Verification results for each citation occurrence in the checked text."
           },
           "total": {
             "type": "integer",
@@ -37893,7 +38838,7 @@
             },
             "type": "array",
             "title": "Verificationrecords",
-            "description": "Verification ladder record for each citation occurrence in the checked text."
+            "description": "Verification results for each citation occurrence in the checked text."
           },
           "total": {
             "type": "integer",
@@ -38195,6 +39140,12 @@
             ],
             "title": "Jurisdictionnote",
             "description": "Neutral jurisdiction-fit observation populated only on a heightened request. It never changes status, verdict, or confidence and is never evidence of fabrication."
+          },
+          "pinpointChecked": {
+            "type": "boolean",
+            "title": "Pinpointchecked",
+            "description": "True only on a heightened request when every explicitly cited paragraph is present in the authority's labelled corpus paragraphs. Never set alongside pinpoint_note; false for normal-level checks.",
+            "default": false
           },
           "pinpointNote": {
             "anyOf": [
@@ -39609,6 +40560,1322 @@
           "whatWouldYouHaveDone"
         ],
         "title": "CompareMyDraftResponse"
+      },
+      "ComplianceBreakGlassRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 10,
+            "title": "Reason",
+            "description": "Specific emergency justification recorded in the customer audit log."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "ComplianceBreakGlassRequest"
+      },
+      "ComplianceBreakGlassResponse": {
+        "properties": {
+          "programme": {
+            "$ref": "#/components/schemas/ComplianceProgrammeResponse"
+          },
+          "evidenceEntries": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+            },
+            "type": "array",
+            "title": "Evidenceentries"
+          },
+          "chainVerification": {
+            "$ref": "#/components/schemas/ComplianceChainVerificationResponse"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "programme",
+          "evidenceEntries",
+          "chainVerification"
+        ],
+        "title": "ComplianceBreakGlassResponse"
+      },
+      "ComplianceChainVerificationResponse": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "entryCount": {
+            "type": "integer",
+            "title": "Entrycount"
+          },
+          "headSequenceNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headsequencenumber"
+          },
+          "headHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headhash"
+          },
+          "brokenAtSequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brokenatsequence"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "valid",
+          "entryCount",
+          "headSequenceNumber",
+          "headHash"
+        ],
+        "title": "ComplianceChainVerificationResponse"
+      },
+      "ComplianceControlCreateRequest": {
+        "properties": {
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid",
+            "description": "Optional linked risk ID."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "description": "Control title."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Description",
+            "description": "Control procedure.",
+            "default": ""
+          },
+          "ownerName": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Ownername",
+            "description": "Control owner name or role.",
+            "default": ""
+          },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Reviewcadencedays",
+            "description": "Control review cadence in days.",
+            "default": 90
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "retired"
+            ],
+            "title": "Status",
+            "description": "Current control status.",
+            "default": "draft"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ComplianceControlCreateRequest"
+      },
+      "ComplianceControlResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "orgId": {
+            "type": "string",
+            "title": "Orgid"
+          },
+          "programmeId": {
+            "type": "string",
+            "title": "Programmeid"
+          },
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "ownerName": {
+            "type": "string",
+            "title": "Ownername"
+          },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "retired"
+            ],
+            "title": "Status"
+          },
+          "createdBy": {
+            "type": "string",
+            "title": "Createdby"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "orgId",
+          "programmeId",
+          "riskId",
+          "title",
+          "description",
+          "ownerName",
+          "reviewCadenceDays",
+          "nextReviewDueAt",
+          "status",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ComplianceControlResponse"
+      },
+      "ComplianceControlUpdateRequest": {
+        "properties": {
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "ownerName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownername"
+          },
+          "reviewCadenceDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "active",
+                  "retired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ComplianceControlUpdateRequest"
+      },
+      "ComplianceEvidenceCreateRequest": {
+        "properties": {
+          "entryType": {
+            "type": "string",
+            "enum": [
+              "adopted",
+              "review",
+              "control_check",
+              "training",
+              "attestation",
+              "referral",
+              "note"
+            ],
+            "title": "Entrytype",
+            "description": "Evidence entry category (never reporting-channel or investigation records).",
+            "default": "note"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "Human-authored summary recorded on the append-only SHA-256 chain."
+          },
+          "controlId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlid",
+            "description": "Optional linked control ID."
+          },
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid",
+            "description": "Optional linked risk ID."
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata",
+            "description": "Structured metadata; bare referral keys only when entryType is referral."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "summary"
+        ],
+        "title": "ComplianceEvidenceCreateRequest"
+      },
+      "ComplianceEvidenceEntryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "orgId": {
+            "type": "string",
+            "title": "Orgid"
+          },
+          "programmeId": {
+            "type": "string",
+            "title": "Programmeid"
+          },
+          "controlId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlid"
+          },
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid"
+          },
+          "sequenceNumber": {
+            "type": "integer",
+            "title": "Sequencenumber"
+          },
+          "entryType": {
+            "type": "string",
+            "enum": [
+              "adopted",
+              "review",
+              "control_check",
+              "training",
+              "attestation",
+              "referral",
+              "note"
+            ],
+            "title": "Entrytype"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "actorId": {
+            "type": "string",
+            "title": "Actorid"
+          },
+          "actorName": {
+            "type": "string",
+            "title": "Actorname"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          },
+          "prevHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prevhash"
+          },
+          "entryHash": {
+            "type": "string",
+            "title": "Entryhash"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recordedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "orgId",
+          "programmeId",
+          "controlId",
+          "riskId",
+          "sequenceNumber",
+          "entryType",
+          "summary",
+          "actorId",
+          "actorName",
+          "metadata",
+          "prevHash",
+          "entryHash",
+          "recordedAt"
+        ],
+        "title": "ComplianceEvidenceEntryResponse"
+      },
+      "ComplianceProgrammeAdoptRequest": {
+        "properties": {
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "Optional adoption summary recorded on the SHA-256 evidence chain."
+          },
+          "notifyEmail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 320
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifyemail",
+            "description": "Optional recipient email for the out-of-band SHA-256 chain-head witness."
+          },
+          "mammothRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mammothrequestid",
+            "description": "Optional Mammoth legal request ID for counsel review."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ComplianceProgrammeAdoptRequest"
+      },
+      "ComplianceProgrammeAdoptResponse": {
+        "properties": {
+          "programme": {
+            "$ref": "#/components/schemas/ComplianceProgrammeResponse"
+          },
+          "headEntry": {
+            "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+          },
+          "chainHeadEmailSent": {
+            "type": "boolean",
+            "title": "Chainheademailsent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "programme",
+          "headEntry",
+          "chainHeadEmailSent"
+        ],
+        "title": "ComplianceProgrammeAdoptResponse"
+      },
+      "ComplianceProgrammeCreateRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "description": "Compliance programme title."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Topic",
+            "description": "Compliance topic (for example anti_bribery_and_corruption or iso_27001).",
+            "default": "anti_bribery_and_corruption"
+          },
+          "framework": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Framework",
+            "description": "Optional standard or framework label.",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Description",
+            "description": "Scope and governance summary.",
+            "default": ""
+          },
+          "ownerName": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Ownername",
+            "description": "Human display name or role of the programme owner.",
+            "default": ""
+          },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Reviewcadencedays",
+            "description": "Scheduled review interval in days.",
+            "default": 365
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat",
+            "description": "Optional next scheduled review timestamp (UTC)."
+          },
+          "mammothRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mammothrequestid",
+            "description": "Optional Mammoth legal request ID for counsel sign-off."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ComplianceProgrammeCreateRequest"
+      },
+      "ComplianceProgrammeDetailResponse": {
+        "properties": {
+          "programme": {
+            "$ref": "#/components/schemas/ComplianceProgrammeResponse"
+          },
+          "risks": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceRiskResponse"
+            },
+            "type": "array",
+            "title": "Risks"
+          },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceControlResponse"
+            },
+            "type": "array",
+            "title": "Controls"
+          },
+          "evidenceEntries": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+            },
+            "type": "array",
+            "title": "Evidenceentries"
+          },
+          "chainVerification": {
+            "$ref": "#/components/schemas/ComplianceChainVerificationResponse"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "programme",
+          "risks",
+          "controls",
+          "evidenceEntries",
+          "chainVerification"
+        ],
+        "title": "ComplianceProgrammeDetailResponse"
+      },
+      "ComplianceProgrammeListResponse": {
+        "properties": {
+          "programmes": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceProgrammeResponse"
+            },
+            "type": "array",
+            "title": "Programmes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "programmes"
+        ],
+        "title": "ComplianceProgrammeListResponse"
+      },
+      "ComplianceProgrammeResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "orgId": {
+            "type": "string",
+            "title": "Orgid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic"
+          },
+          "framework": {
+            "type": "string",
+            "title": "Framework"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "ownerName": {
+            "type": "string",
+            "title": "Ownername"
+          },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "adopted",
+              "archived"
+            ],
+            "title": "Status"
+          },
+          "mammothRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mammothrequestid"
+          },
+          "createdBy": {
+            "type": "string",
+            "title": "Createdby"
+          },
+          "adoptedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedat"
+          },
+          "adoptedBy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adoptedby"
+          },
+          "lastEmailedHeadHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastemailedheadhash"
+          },
+          "lastEmailedHeadSeq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastemailedheadseq"
+          },
+          "lastEmailedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastemailedat"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "orgId",
+          "title",
+          "topic",
+          "framework",
+          "description",
+          "ownerName",
+          "reviewCadenceDays",
+          "nextReviewDueAt",
+          "status",
+          "mammothRequestId",
+          "createdBy",
+          "adoptedAt",
+          "adoptedBy",
+          "lastEmailedHeadHash",
+          "lastEmailedHeadSeq",
+          "lastEmailedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ComplianceProgrammeResponse"
+      },
+      "ComplianceProgrammeUpdateRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic"
+          },
+          "framework": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Framework"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "ownerName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownername"
+          },
+          "reviewCadenceDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
+          "mammothRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mammothrequestid"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "archived"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status",
+            "description": "Draft or archived status; adoption uses the /adopt endpoint."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ComplianceProgrammeUpdateRequest"
+      },
+      "ComplianceRiskCreateRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "description": "Risk title."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Description",
+            "description": "Risk description.",
+            "default": ""
+          },
+          "likelihood": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Likelihood",
+            "description": "Assessed likelihood.",
+            "default": "medium"
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Impact",
+            "description": "Assessed impact.",
+            "default": "medium"
+          },
+          "treatment": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "mitigate",
+              "transfer",
+              "avoid"
+            ],
+            "title": "Treatment",
+            "description": "Chosen treatment.",
+            "default": "mitigate"
+          },
+          "ownerName": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Ownername",
+            "description": "Risk owner name or role.",
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "mitigated",
+              "closed"
+            ],
+            "title": "Status",
+            "description": "Current risk status.",
+            "default": "open"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ComplianceRiskCreateRequest"
+      },
+      "ComplianceRiskResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "orgId": {
+            "type": "string",
+            "title": "Orgid"
+          },
+          "programmeId": {
+            "type": "string",
+            "title": "Programmeid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "likelihood": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Likelihood"
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Impact"
+          },
+          "treatment": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "mitigate",
+              "transfer",
+              "avoid"
+            ],
+            "title": "Treatment"
+          },
+          "ownerName": {
+            "type": "string",
+            "title": "Ownername"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "mitigated",
+              "closed"
+            ],
+            "title": "Status"
+          },
+          "createdBy": {
+            "type": "string",
+            "title": "Createdby"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "orgId",
+          "programmeId",
+          "title",
+          "description",
+          "likelihood",
+          "impact",
+          "treatment",
+          "ownerName",
+          "status",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ComplianceRiskResponse"
+      },
+      "ComplianceRiskUpdateRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "likelihood": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likelihood"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "treatment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "accept",
+                  "mitigate",
+                  "transfer",
+                  "avoid"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Treatment"
+          },
+          "ownerName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownername"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "mitigated",
+                  "closed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ComplianceRiskUpdateRequest"
       },
       "ConnectionItem": {
         "properties": {
@@ -41150,6 +43417,18 @@
             ],
             "title": "Referencefileids"
           },
+          "actingFor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actingfor",
+            "description": "Party the draft is written for (e.g. 'the employer', 'the customer'). When given, the draft favours that party and opens with 'Drafted for {side}.'; omit when no side is known."
+          },
           "jurisdiction": {
             "anyOf": [
               {
@@ -41204,6 +43483,18 @@
             "description": "Type of document (e.g. 'NDA', 'lease')",
             "default": ""
           },
+          "actingFor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actingfor",
+            "description": "Party the draft is written for (e.g. 'the employer', 'the customer'). When given, the draft favours that party and opens with 'Drafted for {side}.'; omit when no side is known."
+          },
           "draftingStyle": {
             "type": "string",
             "title": "Draftingstyle",
@@ -41225,13 +43516,26 @@
             "title": "Documentterms",
             "description": "Key terms to include (e.g. {term_years: 5})"
           },
+          "useLegalSources": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uselegalsources",
+            "description": "Whether to search legal sources; false disables legal-source retrieval."
+          },
           "ragQuestions": {
             "items": {
               "type": "string"
             },
             "type": "array",
+            "maxItems": 6,
             "title": "Ragquestions",
-            "description": "RAG retrieval questions to inform the draft"
+            "description": "Questions to search legal sources for when preparing the draft."
           },
           "compressedReferences": {
             "items": {
@@ -41344,6 +43648,30 @@
             "title": "Draft",
             "description": "The drafted document, in Markdown."
           },
+          "actingFor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actingfor",
+            "description": "Party the draft was written for, as submitted; empty when none was stated; null on results that predate this field."
+          },
+          "drafterNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafternote",
+            "description": "Short Drafter's note returned beside the document (at most eight bullets headed `Drafter's note`, never inside the draft body); null when no note was produced or on results that predate this field."
+          },
           "citations": {
             "items": {
               "additionalProperties": true,
@@ -41407,6 +43735,30 @@
               }
             ],
             "title": "Output"
+          },
+          "actingFor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actingfor",
+            "description": "Party the draft was written for, as submitted; null when omitted."
+          },
+          "drafterNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafternote",
+            "description": "Short Drafter's note returned beside the document (never inside the draft body); null when no note was produced."
           },
           "summary": {
             "anyOf": [
@@ -41767,6 +44119,30 @@
             "type": "string",
             "title": "Result",
             "description": "Drafting result recorded for the legal request."
+          },
+          "actingFor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actingfor",
+            "description": "Party the draft was written for, as submitted; empty when none was stated; null on results that predate this field."
+          },
+          "drafterNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafternote",
+            "description": "Short Drafter's note returned beside the document (at most eight bullets headed `Drafter's note`, never inside the draft body); null when no note was produced or on results that predate this field."
           },
           "stepsRecorded": {
             "type": "integer",
@@ -43902,6 +46278,18 @@
             "title": "Jurisdiction",
             "description": "Jurisdiction hint for the answer."
           },
+          "actingFor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actingfor",
+            "description": "Party the draft is written for (e.g. 'the employer', 'the customer'). Used for drafting requests; when given, the draft favours that party and opens with 'Drafted for {side}.'. Omit when no side is known."
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -43964,7 +46352,7 @@
             },
             "type": "array",
             "title": "Verificationrecords",
-            "description": "Verification ladder record for each citation occurrence in the answer."
+            "description": "Verification results for each citation occurrence in the answer."
           },
           "citations": {
             "items": {},
@@ -46617,6 +49005,17 @@
             "type": "array",
             "title": "Unlinkedcitations"
           },
+          "inboundUnavailableReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inboundunavailablereason"
+          },
           "nextCursor": {
             "anyOf": [
               {
@@ -48341,6 +50740,18 @@
             "title": "Answerprovenance",
             "description": "Where each paragraph of `result` comes from; empty when `error` is set."
           },
+          "drafterNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafternote",
+            "description": "Short Drafter's note returned beside a drafted document (at most eight bullets headed `Drafter's note`, never inside the deliverable body); null for other requests, when no note was produced, or on results that predate this field."
+          },
           "error": {
             "anyOf": [
               {
@@ -49426,7 +51837,7 @@
             },
             "type": "array",
             "title": "Verificationrecords",
-            "description": "Verification ladder record for each citation occurrence in the final result."
+            "description": "Verification results for each citation occurrence in the final result."
           },
           "stepsTaken": {
             "items": {
@@ -51471,63 +53882,6 @@
         "additionalProperties": false,
         "type": "object",
         "title": "NotificationListResponse"
-      },
-      "NotificationSendRequest": {
-        "properties": {
-          "recipientId": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Recipientid",
-            "description": "Target user ID (must be in same org)"
-          },
-          "type": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Type",
-            "description": "Notification type"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Title",
-            "description": "Notification title"
-          },
-          "body": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Body",
-            "description": "Optional body text"
-          },
-          "metadata": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Metadata",
-            "description": "Optional metadata"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "recipientId",
-          "type",
-          "title"
-        ],
-        "title": "NotificationSendRequest"
       },
       "OkResponse": {
         "properties": {
@@ -54016,7 +56370,7 @@
           "applied"
         ],
         "title": "RedlineAnchorEntry",
-        "description": "One finding's anchor outcome in a `review_redline` result.\n\n`matched` is the ladder rung that landed (reference = the clause-citation\nmatcher; fuzzy is \"approximate\" in the UI); `applied` is what the writer\ndid about it. `detail` carries the degradation reason for comment_only."
+        "description": "One finding's anchor outcome in a `review_redline` result.\n\n`matched` says how the finding was located in the document: by exact text,\napproximate text or clause reference, or not found. `applied` says whether\nan edit or comment was made. `detail` explains why only a comment was made."
       },
       "RelatedDocument": {
         "properties": {
@@ -56615,6 +58969,17 @@
             "type": "string",
             "format": "date-time",
             "title": "Firstseenat"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
           }
         },
         "additionalProperties": false,
@@ -56736,7 +59101,8 @@
               "default",
               "legislation",
               "commencement",
-              "case"
+              "case",
+              "curated_feed"
             ],
             "title": "Kind"
           },
@@ -56775,7 +59141,8 @@
               "es_pit",
               "es_cases",
               "commencement",
-              "followed_version"
+              "followed_version",
+              "curated_feed"
             ],
             "title": "Source"
           },
@@ -57297,7 +59664,7 @@
               }
             ],
             "title": "Hasfulltext",
-            "description": "Whether this result carries vectorised full text (India Tier A) vs is metadata-only (India Tier B catalog). Set on the India two-tier path; None for every other search."
+            "description": "Whether full text is available for this Indian judgment. False means only judgment details are available; null for every other search."
           },
           "language": {
             "anyOf": [
@@ -59731,7 +62098,8 @@
           "index": {
             "type": "string",
             "title": "Index",
-            "description": "Name of the collection this result came from; treat it as an opaque value that, with `id`, identifies the document."
+            "description": "Name of the collection this result came from; treat it as an opaque value that, with `id`, identifies the document.",
+            "deprecated": true
           },
           "collection": {
             "anyOf": [
@@ -59847,7 +62215,7 @@
               }
             ],
             "title": "Indexes",
-            "description": "Deprecated: send public names in `collections` instead. `indexes` keeps working until at least 2026-12-28; the date it stops will be given here, and in a `Sunset` header, at least 30 days ahead.",
+            "description": "Deprecated: send public names in `collections` instead. `indexes` keeps working until 2027-01-15, as announced in the `Sunset` header.",
             "deprecated": true
           },
           "collections": {
@@ -59875,13 +62243,13 @@
               "hybrid"
             ],
             "title": "Mode",
-            "description": "Search mode. 'auto' detects from query; 'hybrid' = lexical \u222a semantic.",
+            "description": "Search mode. 'auto' chooses from the query; 'hybrid' combines matches on words and meaning.",
             "default": "auto"
           },
           "fuzzy": {
             "type": "boolean",
             "title": "Fuzzy",
-            "description": "Opt into fuzzy matching for the lexical query. Boolean and semantic modes are unchanged.",
+            "description": "Allow approximate word matches in keyword searches. Boolean and semantic modes are unchanged.",
             "default": false
           },
           "filters": {
@@ -59946,7 +62314,7 @@
           "indiaSearchAll": {
             "type": "boolean",
             "title": "Indiasearchall",
-            "description": "India 'Search all Indian judgments' toggle. False (default) queries the vectorised full-text judgments index; True switches the cases tier to the complete metadata catalog. Honoured only when region=IN and India case-law search is enabled; legislation/regulatory selections are unaffected.",
+            "description": "India 'Search all Indian judgments' toggle. False (default) searches judgments with full text available; True searches the complete catalog of judgment details. Honoured only when region=IN and India case-law search is enabled; legislation/regulatory selections are unaffected.",
             "default": false
           },
           "includeEarlierEditions": {
@@ -60033,7 +62401,8 @@
             },
             "type": "array",
             "title": "Degradedsources",
-            "description": "Search indices that did not answer, making this response incomplete."
+            "description": "Search indices that did not answer, making this response incomplete.",
+            "deprecated": true
           },
           "degradedCollections": {
             "items": {
@@ -60053,7 +62422,7 @@
               }
             ],
             "title": "Querytranslation",
-            "description": "Corpus-language translation used by lexical search, when applicable."
+            "description": "Translation of the query into the source language used for word matching, when applicable."
           }
         },
         "additionalProperties": false,
@@ -61059,11 +63428,14 @@
               "legislation.changed"
             ],
             "title": "Eventtype",
-            "description": "Event type to subscribe to",
+            "description": "Event type to subscribe to: `answer.completed`, `job.completed`, `job.failed`, `legal_request.completed`, `legal_request.failed` or `legislation.changed`.",
             "examples": [
+              "answer.completed",
               "job.completed",
               "job.failed",
-              "legal_request.completed"
+              "legal_request.completed",
+              "legal_request.failed",
+              "legislation.changed"
             ]
           },
           "targetUrl": {
@@ -63365,6 +65737,10 @@
     {
       "name": "workspace-insights",
       "description": "Org-level blind-spot cards (knowledge gaps) \u2014 read, dismiss, opt-in settings."
+    },
+    {
+      "name": "compliance",
+      "description": "Compliance programme records, SHA-256 evidence log, and Word pack exports."
     }
   ],
   "security": [
