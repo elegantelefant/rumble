@@ -361,11 +361,135 @@ fn timeout_for_path(path: &str, timeouts: &RequestTimeouts) -> Duration {
     }
 }
 
+const TLS_DISABLE_PQ_ENV: &str = "RUMBLE_TLS_DISABLE_PQ";
+const TLS_DPI_FALLBACK_WARNING: &str =
+    "TLS handshake failed; if a corporate firewall/DPI middlebox drops post-quantum \
+     key exchange, retry with RUMBLE_TLS_DISABLE_PQ=1";
+
+fn is_pq_kx_group(group: rustls::NamedGroup) -> bool {
+    matches!(
+        group,
+        rustls::NamedGroup::X25519MLKEM768
+            | rustls::NamedGroup::secp256r1MLKEM768
+            | rustls::NamedGroup::MLKEM512
+            | rustls::NamedGroup::MLKEM768
+            | rustls::NamedGroup::MLKEM1024
+    )
+}
+
+fn tls_disable_pq_from_value(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim), Some("1"))
+}
+
+fn tls_disable_pq_from_env() -> bool {
+    let val = std::env::var(TLS_DISABLE_PQ_ENV).ok();
+    tls_disable_pq_from_value(val.as_deref())
+}
+
+/// Builds the rustls `CryptoProvider` backed by `aws-lc-rs`.
+///
+/// With `prefer-post-quantum`, `aws_lc_rs::default_provider()` offers
+/// `X25519MLKEM768` first (for TLS 1.3), followed by classical ECDHE groups
+/// (`X25519`, `secp256r1`, `secp384r1`). When `disable_pq` is true
+/// (`RUMBLE_TLS_DISABLE_PQ=1`), post-quantum key-exchange groups are stripped
+/// as a fallback for corporate DPI firewalls that drop oversized ClientHello
+/// packets.
+fn tls_crypto_provider(disable_pq: bool) -> rustls::crypto::CryptoProvider {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    if disable_pq {
+        provider.kx_groups.retain(|kx| !is_pq_kx_group(kx.name()));
+    }
+    provider
+}
+
+/// Installs the process-wide rustls `CryptoProvider` once (no-op if already installed).
+pub fn install_tls_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let disable_pq = tls_disable_pq_from_env();
+        if disable_pq {
+            log::warn!(
+                "[tls] {TLS_DISABLE_PQ_ENV}=1 set; post-quantum key exchange disabled (DPI fallback)"
+            );
+        }
+        let _ = tls_crypto_provider(disable_pq).install_default();
+    }
+}
+
+/// Steps one level deeper into an error chain, unwrapping `std::io::Error::get_ref()`
+/// directly because `io::Error::source()` forwards to the inner error's `source()`
+/// and skips the wrapped error itself (which `hyper-rustls` nests around `tokio-rustls`).
+fn next_error_source<'a>(
+    err: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    if let Some(io_err) = err.downcast_ref::<std::io::Error>() {
+        if let Some(inner) = io_err.get_ref() {
+            return Some(inner);
+        }
+    }
+    err.source()
+}
+
+/// Returns true if `err` (or any error in its chain) indicates a TLS handshake
+/// failure: a `rustls::Error` or a `tokio-rustls` handshake EOF.
+fn is_tls_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = current {
+        if e.is::<rustls::Error>() {
+            return true;
+        }
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            if io_err.kind() == std::io::ErrorKind::UnexpectedEof
+                && io_err.to_string().contains("tls handshake")
+            {
+                return true;
+            }
+        }
+        current = next_error_source(e);
+    }
+    false
+}
+
+fn error_chain_has_io_kind(
+    err: &(dyn std::error::Error + 'static),
+    kind: std::io::ErrorKind,
+) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = current {
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            if io_err.kind() == kind {
+                return true;
+            }
+        }
+        current = next_error_source(e);
+    }
+    false
+}
+
+/// Returns a warning naming `RUMBLE_TLS_DISABLE_PQ=1` when `err` looks like a
+/// TLS failure while post-quantum key exchange is enabled.
+fn tls_failure_warning(err: &reqwest::Error, pq_disabled: bool) -> Option<String> {
+    if pq_disabled {
+        return None;
+    }
+    let https_handshake_reset = err.url().is_some_and(|u| u.scheme() == "https")
+        && err.is_connect()
+        && error_chain_has_io_kind(err, std::io::ErrorKind::ConnectionReset);
+    if is_tls_error(err) || https_handshake_reset {
+        Some(format!("[tls] {TLS_DPI_FALLBACK_WARNING}"))
+    } else {
+        None
+    }
+}
+
 /// The host's one HTTP client. `no_proxy()` turns off env and system proxies, so
 /// loopback traffic (document text, the shared secret, the bearer token) never
-/// transits a configured proxy (#73). Cloud calls go direct too.
+/// transits a configured proxy (#73). Cloud calls go direct too, using rustls
+/// with aws-lc-rs (preferring `X25519MLKEM768` + TLS 1.3; DPI fallback via
+/// `RUMBLE_TLS_DISABLE_PQ=1`).
 pub fn http_client() -> Client {
+    install_tls_crypto_provider();
     Client::builder()
+        .use_rustls_tls()
         .no_proxy()
         .timeout(REQUEST_TIMEOUTS.default)
         .build()
@@ -420,7 +544,12 @@ async fn make_http_request(
         builder = builder.json(&data);
     }
 
-    let response = builder.send().await.map_err(|e| e.to_string())?;
+    let response = builder.send().await.map_err(|e| {
+        if let Some(warning) = tls_failure_warning(&e, tls_disable_pq_from_env()) {
+            log::warn!("{warning}");
+        }
+        e.to_string()
+    })?;
     let status = response.status();
     log::info!("HTTP response status {}", status.as_u16());
 
@@ -1855,6 +1984,7 @@ async fn extract_template(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_tls_crypto_provider();
     tauri::Builder::default()
         // First, so a second launch exits before any other plugin or setup runs: two
         // instances would share one data dir and could each mint a database key (#169).
@@ -2000,7 +2130,7 @@ mod tests {
     fn make_state(mode: BackendMode, port: Option<u16>) -> AppState {
         AppState {
             mode: Mutex::new(mode),
-            http: Client::new(),
+            http: http_client(),
             sidecar_port: Mutex::new(port),
             sidecar_child: Mutex::new(None),
             sidecar_generation: Mutex::new(0),
@@ -2442,7 +2572,7 @@ mod tests {
     async fn sidecar_status_reports_health_asked_with_the_secret() {
         let server = health_server().await;
         let port = server.address().port();
-        let status = sidecar_status_value(&Client::new(), Some(port), "test-secret").await;
+        let status = sidecar_status_value(&http_client(), Some(port), "test-secret").await;
         assert_eq!(
             status,
             serde_json::json!({"running": true, "port": port, "health": {"status": "ok", "mode": "ollama"}})
@@ -2451,14 +2581,14 @@ mod tests {
 
     #[tokio::test]
     async fn sidecar_status_without_a_port_reports_not_running() {
-        let status = sidecar_status_value(&Client::new(), None, "test-secret").await;
+        let status = sidecar_status_value(&http_client(), None, "test-secret").await;
         assert_eq!(status, serde_json::json!({"running": false, "port": null}));
     }
 
     #[tokio::test]
     async fn the_spawn_health_poll_sends_the_secret() {
         let server = health_server().await;
-        let result = poll_health(&Client::new(), server.address().port(), "test-secret").await;
+        let result = poll_health(&http_client(), server.address().port(), "test-secret").await;
         assert_eq!(result, Ok(()));
     }
 
@@ -2876,6 +3006,7 @@ mod tests {
             llm: Duration::from_secs(5),
         };
         // Both requests must override the client's own shorter default.
+        install_tls_crypto_provider();
         let http = Client::builder()
             .no_proxy()
             .timeout(Duration::from_millis(10))
@@ -2904,7 +3035,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/data", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"ok": true}));
@@ -2921,7 +3052,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items", server.uri());
         let result = make_http_request(&http, &url, "POST", Some(payload), None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"id": "1"}));
@@ -2936,7 +3067,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "PUT", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"updated": true}));
@@ -2951,7 +3082,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "PATCH", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"patched": true}));
@@ -2966,7 +3097,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "DELETE", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"deleted": true}));
@@ -2974,7 +3105,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_unsupported_method_returns_error() {
-        let http = Client::new();
+        let http = http_client();
         let result = make_http_request(&http, "http://localhost", "TRACE", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("unsupported HTTP method"));
@@ -2991,7 +3122,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/search", server.uri());
         let params = serde_json::json!({"foo": "bar", "n": 42});
         let result = make_http_request(&http, &url, "GET", None, Some(params), None, None, &REQUEST_TIMEOUTS).await;
@@ -3008,7 +3139,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/secure", server.uri());
         let result =
             make_http_request(&http, &url, "GET", None, None, Some("test-token"), None, &REQUEST_TIMEOUTS).await;
@@ -3025,7 +3156,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/open", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"open": true}));
@@ -3041,7 +3172,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/missing", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         let err = result.unwrap_err();
@@ -3058,7 +3189,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/crash", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         let err = result.unwrap_err();
@@ -3068,7 +3199,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_connection_refused_returns_error() {
-        let http = Client::new();
+        let http = http_client();
         // Use a port that's almost certainly not listening
         let result =
             make_http_request(&http, "http://127.0.0.1:1", "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
@@ -3084,7 +3215,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "DELETE", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({}));
@@ -3124,7 +3255,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3148,7 +3279,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3176,7 +3307,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3202,7 +3333,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3230,7 +3361,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3258,7 +3389,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3284,7 +3415,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3684,7 +3815,7 @@ mod tests {
             .await;
         let mut deltas = Vec::new();
         let result = relay_sse(
-            &Client::new(),
+            &http_client(),
             &format!("{}/chats/c/stream", server.uri()),
             "test-secret",
             serde_json::json!({"text": "hi"}),
@@ -3854,7 +3985,7 @@ mod tests {
         let url = slow_sse_server(chunks);
 
         let result =
-            relay_sse(&Client::new(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
+            relay_sse(&http_client(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
 
         assert_eq!(result.unwrap(), "01234");
     }
@@ -3867,7 +3998,7 @@ mod tests {
         ]);
 
         let result =
-            relay_sse(&Client::new(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
+            relay_sse(&http_client(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
 
         assert_eq!(result.unwrap_err(), STREAM_IDLE_MESSAGE);
     }
@@ -4065,5 +4196,206 @@ mod tests {
         file.set_len(MAX_UPLOAD_BYTES as u64 + 1).unwrap();
         let err = template_bytes(dir.path(), "huge.pdf").unwrap_err();
         assert!(err.contains("upload limit"), "{err}");
+    }
+
+    // --- TLS provider (rustls + aws-lc-rs + DPI fallback) ---
+
+    fn client_hello_bytes(disable_pq: bool) -> Vec<u8> {
+        use std::sync::Arc;
+        let provider = Arc::new(tls_crypto_provider(disable_pq));
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let server_name = rustls::pki_types::ServerName::try_from("api.elefant.com").unwrap();
+        let mut conn = rustls::ClientConnection::new(Arc::new(config), server_name).unwrap();
+        let mut out = Vec::new();
+        conn.write_tls(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn tls_default_provider_prefers_x25519mlkem768_and_tls13() {
+        let provider = tls_crypto_provider(false);
+        let group_names: Vec<rustls::NamedGroup> =
+            provider.kx_groups.iter().map(|g| g.name()).collect();
+        assert_eq!(
+            group_names.first(),
+            Some(&rustls::NamedGroup::X25519MLKEM768),
+            "default provider must prefer X25519MLKEM768, got {group_names:?}"
+        );
+        assert!(group_names.contains(&rustls::NamedGroup::X25519));
+        assert!(group_names.contains(&rustls::NamedGroup::secp256r1));
+        assert!(
+            provider
+                .cipher_suites
+                .iter()
+                .any(|cs| cs.version() == &rustls::version::TLS13),
+            "default provider must include TLS 1.3 cipher suites"
+        );
+        assert_eq!(
+            provider.cipher_suites.first().map(|cs| cs.version()),
+            Some(&rustls::version::TLS13),
+            "default provider must prefer TLS 1.3 cipher suites"
+        );
+    }
+
+    #[test]
+    fn tls_disable_pq_strips_post_quantum_kx_groups() {
+        let provider = tls_crypto_provider(true);
+        let group_names: Vec<rustls::NamedGroup> =
+            provider.kx_groups.iter().map(|g| g.name()).collect();
+        assert!(!group_names.is_empty());
+        assert!(
+            group_names.iter().all(|g| !is_pq_kx_group(*g)),
+            "PQ kx groups must be stripped when disabled, got {group_names:?}"
+        );
+        assert_eq!(group_names.first(), Some(&rustls::NamedGroup::X25519));
+        assert!(
+            provider
+                .cipher_suites
+                .iter()
+                .any(|cs| cs.version() == &rustls::version::TLS13),
+            "TLS 1.3 cipher suites must remain enabled when PQ kx is disabled"
+        );
+    }
+
+    #[test]
+    fn tls_disable_pq_env_parsing_only_enables_on_one() {
+        assert!(tls_disable_pq_from_value(Some("1")));
+        assert!(tls_disable_pq_from_value(Some(" 1 ")));
+        for val in [None, Some(""), Some("0"), Some("false"), Some("true"), Some("yes")] {
+            assert!(!tls_disable_pq_from_value(val), "unexpected true for {val:?}");
+        }
+    }
+
+    #[test]
+    fn tls_client_hello_offers_x25519mlkem768_by_default_and_omits_when_pq_disabled() {
+        let pq_id = u16::from(rustls::NamedGroup::X25519MLKEM768).to_be_bytes();
+
+        let pq_hello = client_hello_bytes(false);
+        assert!(
+            pq_hello.windows(2).any(|w| w == pq_id),
+            "default ClientHello must offer X25519MLKEM768 (0x11ec)"
+        );
+        assert!(
+            pq_hello.len() > 1200,
+            "default ClientHello should include ML-KEM-768 key share, got {} bytes",
+            pq_hello.len()
+        );
+
+        let classical_hello = client_hello_bytes(true);
+        assert!(
+            !classical_hello.windows(2).any(|w| w == pq_id),
+            "DPI fallback ClientHello must omit X25519MLKEM768 (0x11ec)"
+        );
+        assert!(
+            classical_hello.len() < 600,
+            "DPI fallback ClientHello should fit in a single TCP segment, got {} bytes",
+            classical_hello.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_http_client_sends_pq_client_hello_and_warns_on_tls_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() >= 5 {
+                    let record_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+                    if buf.len() >= 5 + record_len {
+                        break;
+                    }
+                }
+            }
+            // Reply with plaintext HTTP so rustls aborts with a real TLS protocol error.
+            let _ = socket.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+            buf
+        });
+
+        let err = http_client()
+            .get(format!("https://127.0.0.1:{port}/ping"))
+            .send()
+            .await
+            .unwrap_err();
+        let hello = server.await.unwrap();
+
+        let pq_id = u16::from(rustls::NamedGroup::X25519MLKEM768).to_be_bytes();
+        assert_eq!(hello.first().copied(), Some(0x16), "expected TLS handshake record");
+        assert!(
+            hello.windows(2).any(|w| w == pq_id),
+            "http_client() ClientHello must offer X25519MLKEM768 (0x11ec)"
+        );
+
+        assert!(is_tls_error(&err), "expected rustls error in chain: {err:?}");
+        let warning = tls_failure_warning(&err, false)
+            .expect("TLS failure must emit a DPI fallback warning when PQ is enabled");
+        assert!(
+            warning.contains("RUMBLE_TLS_DISABLE_PQ=1"),
+            "warning must name RUMBLE_TLS_DISABLE_PQ=1, got: {warning}"
+        );
+        assert!(
+            tls_failure_warning(&err, true).is_none(),
+            "warning should be suppressed when RUMBLE_TLS_DISABLE_PQ=1 is already active"
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_dpi_handshake_eof_triggers_fallback_warning() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            // Read the ClientHello first so closing the socket sends a clean FIN
+            // (tls handshake eof) rather than an OS RST for unread bytes.
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            drop(socket);
+        });
+
+        let err = http_client()
+            .get(format!("https://127.0.0.1:{port}/ping"))
+            .send()
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+
+        let warning = tls_failure_warning(&err, false)
+            .expect("TLS handshake EOF must emit DPI fallback warning");
+        assert!(
+            warning.contains("RUMBLE_TLS_DISABLE_PQ=1"),
+            "warning must name RUMBLE_TLS_DISABLE_PQ=1, got: {warning}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_plain_http_connect_error_does_not_emit_tls_warning() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let err = http_client()
+            .get(format!("http://127.0.0.1:{port}/ping"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(
+            tls_failure_warning(&err, false).is_none(),
+            "plain HTTP connection refusal must not emit a TLS DPI warning"
+        );
     }
 }
