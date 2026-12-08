@@ -16,6 +16,9 @@ async fn host_client_reaches_loopback_directly_despite_proxy_env() {
         std::env::remove_var(var);
     }
 
+    // Install the process rustls CryptoProvider before reqwest::Client::new() (no default provider).
+    rumble_lib::install_tls_crypto_provider();
+
     // Control: a default client does route loopback through the proxy, so the test can fail.
     reqwest::Client::new().get(format!("{}/ping", target.uri())).send().await.unwrap();
     assert_eq!(proxy.received_requests().await.unwrap().len(), 1, "control: default client should be proxied");
