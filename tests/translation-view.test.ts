@@ -38,16 +38,13 @@ describe("TranslationView", () => {
     expect(wrapper.find("h1").text()).toBe("Translation")
   })
 
-  it("renders source and target language selectors", () => {
+  it("renders only the target language selector without inert source or model controls", () => {
     const wrapper = mountTranslation()
     const selects = wrapper.findAll("select")
-    // source, target, model = 3 selects
-    expect(selects.length).toBeGreaterThanOrEqual(2)
-  })
-
-  it("renders model selector", () => {
-    const wrapper = mountTranslation()
-    expect(wrapper.text()).toContain("Elefant Legal Blend")
+    expect(selects).toHaveLength(1)
+    expect(wrapper.text()).toContain("Target language")
+    expect(wrapper.text()).not.toContain("Source language")
+    expect(wrapper.text()).not.toContain("Elefant Legal Blend")
   })
 
   it("renders translate button", () => {
@@ -57,7 +54,8 @@ describe("TranslationView", () => {
 
   it("renders job history in sidebar", () => {
     const wrapper = mountTranslation()
-    expect(wrapper.text()).toContain("FR → EN")
+    expect(wrapper.text()).toContain("→ EN")
+    expect(wrapper.text()).not.toContain("FR → EN")
   })
 
   it("populates editor from initial job", () => {

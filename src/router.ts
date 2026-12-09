@@ -10,7 +10,6 @@ export const navigationError = ref<string | null>(null);
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: "/login", component: () => import("./views/LoginView.vue") },
     { path: "/setup", component: () => import("./views/SetupView.vue") },
     {
       path: "/",
@@ -18,11 +17,8 @@ const router = createRouter({
       children: [
         { path: "review", component: () => import("./views/DocumentReviewView.vue") },
         { path: "draft", component: () => import("./views/DocumentDraftView.vue") },
-        { path: "evidence", component: () => import("./views/EvidenceReviewView.vue") },
         { path: "research", component: () => import("./views/ResearchView.vue") },
         { path: "translation", component: () => import("./views/TranslationView.vue") },
-        // { path: "evals", component: () => import("./views/EvalsView.vue") },
-        // { path: "plugins", component: () => import("./views/PluginsView.vue") },
         { path: "settings", component: () => import("./views/SettingsView.vue") },
         { path: "", redirect: "/review" },
       ],
@@ -32,16 +28,7 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
-  const publicPaths = ["/login", "/setup"];
-  const isPublic = publicPaths.includes(to.path);
-  const isAuthenticated = true; // TODO: replace with BetterAuth session check
-
-  if (!isPublic && !isAuthenticated) {
-    return "/login";
-  }
-  if (isPublic && isAuthenticated && to.path === "/login") {
-    return "/review";
-  }
+  const isPublic = to.path === "/setup";
 
   // On first navigation to an app page, check Ollama readiness
   const inTauri = "__TAURI_INTERNALS__" in window;

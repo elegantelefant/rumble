@@ -19,7 +19,9 @@ onMounted(loadBackendMode);
 
 const initials = computed(() =>
   currentUser.value.name
+    .trim()
     .split(/\s+/)
+    .filter(Boolean)
     .map((w) => w[0])
     .join("")
     .toUpperCase()
@@ -57,6 +59,7 @@ const initials = computed(() =>
         <span>Shortcuts</span>
       </button>
       <div
+        v-if="currentUser.name.trim()"
         class="flex items-center gap-3 rounded-full border border-[var(--primary-200)] bg-[var(--primary-50)] px-3 py-1.5 text-sm text-[var(--primary-600)]"
         aria-label="Current user"
       >

@@ -2,9 +2,14 @@
 // ABOUTME: Covers thread management, prompt submission, status changes, model selection.
 
 import { mount } from "@vue/test-utils"
+import { openUrl } from "@tauri-apps/plugin-opener"
 import ResearchView from "../src/views/ResearchView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn(),
+}))
 
 vi.mock("../src/modules/backend/backendClient", () => ({
   backendRegistry: { value: [] },
@@ -102,5 +107,22 @@ describe("ResearchView", () => {
     const wrapper = mountResearch()
     const textarea = wrapper.find("textarea")
     expect(textarea.exists()).toBe(true)
+  })
+
+  it("does not claim matter-library grounding and notes independent verification", () => {
+    const wrapper = mountResearch()
+    expect(wrapper.text().toLowerCase()).not.toContain("matter library")
+    expect(wrapper.text()).not.toContain("Each response cites authority")
+    expect(wrapper.text()).toContain("without live legal database access")
+    expect(wrapper.text()).toContain("verify authorities independently")
+  })
+
+  it("renders a subtle Elefant link that opens https://elefant.legal via the opener", async () => {
+    const wrapper = mountResearch()
+    const link = wrapper.find('a[href="https://elefant.legal"]')
+    expect(link.exists()).toBe(true)
+    expect(link.text()).toBe("Elefant")
+    await link.trigger("click")
+    expect(openUrl).toHaveBeenCalledWith("https://elefant.legal")
   })
 })

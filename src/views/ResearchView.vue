@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: "ResearchView" });
 import { computed, onActivated, onMounted, ref, watch } from "vue";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { backendRegistry } from "../modules/backend/backendClient";
 import { createResearchJob, waitForResearch } from "../api/sidecar";
 import { useModels } from "../composables/models";
@@ -21,6 +22,15 @@ type ResearchThread = {
 };
 
 const toasts = useToast();
+const ELEFANT_URL = "https://elefant.legal";
+
+async function openExternal(url: string) {
+  try {
+    await openUrl(url);
+  } catch (error) {
+    toasts.addToast(`Could not open the link: ${typeof error === "string" ? error : String(error)}`, "error");
+  }
+}
 
 const { models: modelInventory, loadModels } = useModels();
 
@@ -139,7 +149,7 @@ async function submitPrompt() {
   });
   thread.status = "running";
   thread.lastUpdated = new Date().toISOString();
-  thread.summary = "Research underway. Results will include citations and suggested follow-ups.";
+  thread.summary = "Research underway. Verify any cited authorities independently.";
 
   try {
     toasts.addToast("Research request sent to backend.", "info");
@@ -188,7 +198,7 @@ const workflowNotes = [
   {
     title: "Review generated memo",
     description:
-      "Each response cites authority. Mark gaps or ask follow-up questions to iterate inside the same thread.",
+      "Responses are AI-generated without live legal database access. Verify authorities independently and ask follow-up questions to iterate.",
   },
   {
     title: "Return via history",
@@ -203,7 +213,13 @@ const workflowNotes = [
     <header class="flex flex-col gap-2">
       <h1 class="h1">Research Assistant</h1>
       <p class="body-muted">
-        Targeted research plans with citations, grounded on your local matter library.
+        Draft research outlines and issue framing with your selected model. Responses are AI-generated without live legal database access — verify authorities independently.
+        Need live legal verification?
+        <a
+          :href="ELEFANT_URL"
+          class="underline hover:text-[var(--accent-600)]"
+          @click.prevent="openExternal(ELEFANT_URL)"
+        >Elefant</a>.
       </p>
       <button class="btn-secondary self-start text-xs" type="button" @click="showApiDocs = !showApiDocs">
         {{ showApiDocs ? "Hide API surface" : "API surface" }}
@@ -320,7 +336,7 @@ const workflowNotes = [
           <div class="flex items-center justify-between">
             <button class="btn-primary" type="button" :disabled="activeThread?.isResearching" @click="submitPrompt">Start Research</button>
             <span class="text-xs text-[var(--primary-500)]">
-              Threads keep your transcripts and citations together for each matter.
+              Verify AI-generated research notes against primary legal sources before relying on them.
             </span>
           </div>
         </header>

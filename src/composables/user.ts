@@ -3,7 +3,7 @@
 import { ref } from "vue";
 
 export const currentUser = ref({
-  name: "Local User",
+  name: "",
   team: "",
   version: "Rumble",
 });

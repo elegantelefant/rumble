@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import ElefantMark from "../../components/ElefantMark.vue";
-import { FileText, Edit3, Microscope, BookOpen, Globe, Settings, ArrowUp, ArrowDown } from "lucide-vue-next";
+import { FileText, Edit3, BookOpen, Globe, Settings, ArrowUp, ArrowDown } from "lucide-vue-next";
 import { currentUser } from "../../composables/user";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../../composables/backendMode";
 
@@ -35,13 +35,6 @@ const reorderableToolDefinitions: ToolDefinition[] = [
   { label: "Document Review", icon: FileText, path: "/review" },
   { label: "Research", icon: BookOpen, path: "/research" },
   { label: "Document Draft", icon: Edit3, path: "/draft" },
-  {
-    label: "Evidence Review",
-    icon: Microscope,
-    path: "/evidence",
-    disabled: true,
-    sublabel: "Coming Soon",
-  },
   { label: "Translation", icon: Globe, path: "/translation" },
 ];
 
@@ -199,7 +192,10 @@ function handleItemClick(path: string, disabled?: boolean) {
       >
         Help
       </button>
-      <div class="rounded-lg border border-[var(--sidebar-border)] bg-[var(--card)] px-3 py-4">
+      <div
+        v-if="userInfo.name"
+        class="rounded-lg border border-[var(--sidebar-border)] bg-[var(--card)] px-3 py-4"
+      >
         <div class="text-xs uppercase text-[var(--primary-500)]">Session</div>
         <div class="mt-1 text-sm font-semibold text-[var(--sidebar-foreground)]">{{ userInfo.name }}</div>
         <div v-if="userInfo.team" class="text-xs text-[var(--muted-foreground)]">Team · {{ userInfo.team }}</div>

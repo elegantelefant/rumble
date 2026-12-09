@@ -16,7 +16,7 @@ test.describe("Settings", () => {
   test("shows all setting tabs", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Providers & API keys" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Templates & workspace storage" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Appearance" })).not.toBeVisible();
     // Sync has no tab at all now (#87 review, Ask 3) -- hidden, not disabled.
     await expect(page.getByRole("button", { name: "Sync" })).not.toBeVisible();
   });
@@ -36,10 +36,10 @@ test.describe("Settings", () => {
     await expect(page.getByText("Templates folder")).toBeVisible();
   });
 
-  test("switching to appearance tab shows layout options", async ({ page }) => {
-    await page.getByRole("button", { name: "Appearance" }).click();
-    await expect(page.getByText("Layout preferences")).toBeVisible();
-    await expect(page.getByLabel("Navigation sidebar")).toBeVisible();
+  test("appearance tab and dead layout options are removed", async ({ page }) => {
+    await expect(page.getByRole("button", { name: "Appearance" })).not.toBeVisible();
+    await expect(page.getByText("Layout preferences")).not.toBeVisible();
+    await expect(page.getByLabel("Navigation sidebar")).not.toBeVisible();
   });
 
   test("save settings button is present", async ({ page }) => {

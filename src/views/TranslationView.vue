@@ -1,53 +1,30 @@
 <script setup lang="ts">
 defineOptions({ name: "TranslationView" });
-import { computed, onActivated, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { backendRegistry } from "../modules/backend/backendClient";
 import { translate } from "../api/sidecar";
-import { useModels } from "../composables/models";
 import { useToast } from "../composables/toast";
 import { generateId } from "../utils/ids";
 
 type TranslationJob = {
   id: string;
-  sourceLanguage: string;
   targetLanguage: string;
   inputText: string;
   outputText: string;
   status: "draft" | "complete";
   createdAt: string;
   lastUpdated: string;
-  model: string;
 };
 
-const sourceLanguage = ref("auto");
 const targetLanguage = ref("es");
 const sourceText = ref("");
 const translatedText = ref("");
-const selectedModel = ref("elefant-local");
 const showApiDocs = ref(false);
 const isTranslating = ref(false);
-
-const { models: modelOptions, loadModels } = useModels();
-
-// Models load asynchronously from the sidecar; pick a default once they arrive.
-watch(modelOptions, (list) => {
-  if (!selectedModel.value || !list.some((m) => m.id === selectedModel.value)) {
-    selectedModel.value = list.find((m) => m.available)?.id ?? "";
-  }
-}, { immediate: true });
-
-onMounted(() => {
-  void loadModels();
-});
-// Kept alive: after a mode switch invalidates the list, reload on return.
-onActivated(() => {
-  void loadModels();
-});
 
 const jobs = ref<TranslationJob[]>([
   {
     id: generateId(),
-    sourceLanguage: "fr",
     targetLanguage: "en",
     inputText: "Veuillez confirmer la politique de conservation des données pour les dossiers clients.",
     outputText:
@@ -55,7 +32,6 @@ const jobs = ref<TranslationJob[]>([
     status: "complete",
     createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
     lastUpdated: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-    model: "elefant-local",
   },
 ]);
 
@@ -67,11 +43,9 @@ const activeJob = computed(() =>
 
 function updateEditorFromJob(job: TranslationJob | null) {
   if (!job) return;
-  sourceLanguage.value = job.sourceLanguage;
   targetLanguage.value = job.targetLanguage;
   sourceText.value = job.inputText;
   translatedText.value = job.outputText;
-  selectedModel.value = job.model;
 }
 
 watch(activeJob, (job) => {
@@ -95,10 +69,6 @@ const toast = useToast();
 async function runTranslation() {
   const input = sourceText.value.trim();
   if (!input) return;
-  if (sourceLanguage.value !== "auto" && sourceLanguage.value === targetLanguage.value) {
-    toast.addToast("Source and target languages are the same.", "error");
-    return;
-  }
   isTranslating.value = true;
   try {
     const response = await translate({
@@ -109,14 +79,12 @@ async function runTranslation() {
 
     const newJob: TranslationJob = {
       id: generateId(),
-      sourceLanguage: sourceLanguage.value,
       targetLanguage: targetLanguage.value,
       inputText: input,
       outputText: output,
       status: "complete",
       createdAt: new Date().toISOString(),
       lastUpdated: new Date().toISOString(),
-      model: selectedModel.value,
     };
 
     jobs.value.unshift(newJob);
@@ -189,7 +157,7 @@ const dashboardNotes = [
               @click="activateJob(job)"
             >
               <div class="flex items-center justify-between text-sm font-semibold text-[var(--primary-800)]">
-                <span>{{ job.sourceLanguage.toUpperCase() }} → {{ job.targetLanguage.toUpperCase() }}</span>
+                <span>→ {{ job.targetLanguage.toUpperCase() }}</span>
                 <span class="text-xs text-[var(--primary-500)]">{{ new Date(job.lastUpdated).toLocaleString() }}</span>
               </div>
               <p class="mt-1 text-xs text-[var(--primary-600)]">
@@ -210,18 +178,7 @@ const dashboardNotes = [
       </aside>
 
       <section class="card flex h-full flex-col space-y-4">
-        <div class="grid gap-4 md:grid-cols-3">
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Source language
-            <select v-model="sourceLanguage" class="input mt-1">
-              <option value="auto">Auto-detect</option>
-              <option value="en">English</option>
-              <option value="fr">French</option>
-              <option value="de">German</option>
-              <option value="es">Spanish</option>
-              <option value="zh">Chinese</option>
-            </select>
-          </label>
+        <div class="max-w-xs">
           <label class="text-sm font-medium text-[var(--primary-700)]">
             Target language
             <select v-model="targetLanguage" class="input mt-1">
@@ -230,19 +187,6 @@ const dashboardNotes = [
               <option value="fr">French</option>
               <option value="de">German</option>
               <option value="zh">Chinese</option>
-            </select>
-          </label>
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Model
-            <select v-model="selectedModel" class="input mt-1">
-              <option
-                v-for="option in modelOptions"
-                :key="option.id"
-                :value="option.id"
-                :disabled="!option.available"
-              >
-                {{ option.label }} {{ option.available ? "" : "(add API key in Settings)" }}
-              </option>
             </select>
           </label>
         </div>

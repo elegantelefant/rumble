@@ -14,13 +14,14 @@ test.describe("Translation", () => {
   });
 
   test("shows translation history with pre-seeded job", async ({ page }) => {
-    await expect(page.getByText("FR → EN")).toBeVisible();
+    await expect(page.getByText("→ EN")).toBeVisible();
     await expect(page.getByText("Veuillez confirmer")).toBeVisible();
   });
 
-  test("language selectors are present", async ({ page }) => {
-    await expect(page.getByText("Source language")).toBeVisible();
+  test("only target language selector is present", async ({ page }) => {
     await expect(page.getByText("Target language")).toBeVisible();
+    await expect(page.getByText("Source language")).not.toBeVisible();
+    await expect(page.getByLabel("Model")).not.toBeVisible();
   });
 
   test("source and translation text areas are present", async ({ page }) => {

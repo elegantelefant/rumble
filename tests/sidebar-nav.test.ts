@@ -15,6 +15,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(invoke).mockResolvedValue("ollama")
   backendMode.value = null
+  currentUser.value.name = ""
   currentUser.value.version = "Rumble v1.2.3-test"
 })
 
@@ -38,13 +39,14 @@ function mountSidebar(activePath = "/review") {
 }
 
 describe("SidebarNav", () => {
-  it("renders all reorderable tools", () => {
+  it("renders all reorderable tools without dead Evidence Review link", () => {
     const wrapper = mountSidebar()
     expect(wrapper.text()).toContain("Document Review")
     expect(wrapper.text()).toContain("Research")
     expect(wrapper.text()).toContain("Document Draft")
-    expect(wrapper.text()).toContain("Evidence Review")
     expect(wrapper.text()).toContain("Translation")
+    expect(wrapper.text()).not.toContain("Evidence Review")
+    expect(wrapper.text()).not.toContain("Coming Soon")
   })
 
   it("renders fixed tools (Settings)", () => {
@@ -61,17 +63,12 @@ describe("SidebarNav", () => {
     expect(wrapper.emitted("navigate")![0]).toEqual(["/review"])
   })
 
-  it("does not emit navigate for disabled tools", async () => {
+  it("renders no disabled placeholder tools", () => {
     const wrapper = mountSidebar()
-    // Evidence Review is disabled (index 3)
-    const toolButtons = wrapper.findAll("nav button")
-    // Find the Evidence Review button by checking aria-disabled
-    const disabledButton = toolButtons.find(
+    const disabledButton = wrapper.findAll("nav button").find(
       (btn) => btn.attributes("aria-disabled") === "true",
     )
-    expect(disabledButton).toBeDefined()
-    await disabledButton!.trigger("click")
-    expect(wrapper.emitted("navigate")).toBeUndefined()
+    expect(disabledButton).toBeUndefined()
   })
 
   it("moves tool down when down arrow is clicked", async () => {
@@ -114,9 +111,10 @@ describe("SidebarNav", () => {
     expect(lastDown.attributes("disabled")).toBeDefined()
   })
 
-  it("shows Coming Soon sublabel for disabled tools", () => {
+  it("hides the session block when no user name is set", () => {
     const wrapper = mountSidebar()
-    expect(wrapper.text()).toContain("Coming Soon")
+    expect(wrapper.text()).not.toContain("Local User")
+    expect(wrapper.text()).not.toContain("Session")
   })
 
   it("displays version info", () => {

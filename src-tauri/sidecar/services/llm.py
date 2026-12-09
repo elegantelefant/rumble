@@ -7,6 +7,7 @@ import os
 from collections.abc import AsyncIterator
 
 import httpx
+from anthropic import AsyncAnthropic, omit as anthropic_omit
 from openai import AsyncOpenAI, omit
 from pydantic_ai import Agent
 from pydantic_ai.messages import (
@@ -17,7 +18,9 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import DEFAULT_HTTP_TIMEOUT, cached_async_http_client
+from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.openai import OpenAIModel
+from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from services import mode, prompts
@@ -26,6 +29,18 @@ logger = logging.getLogger(__name__)
 
 # The openai SDK's own default, pinned so an inherited OPENAI_BASE_URL can't redirect BYOK traffic (#74).
 OPENAI_API_BASE_URL = "https://api.openai.com/v1"
+# The anthropic SDK's own default, pinned so an inherited ANTHROPIC_BASE_URL can't redirect BYOK traffic (#74).
+ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
+
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
+
+BYOK_MODELS: tuple[dict[str, object], ...] = (
+    {"id": DEFAULT_OPENAI_MODEL, "provider": "openai", "name": "GPT-4o Mini", "default": True},
+    {"id": "gpt-4o", "provider": "openai", "name": "GPT-4o", "default": False},
+    {"id": DEFAULT_ANTHROPIC_MODEL, "provider": "anthropic", "name": "Claude Sonnet 4.6", "default": False},
+)
+_BYOK_MODEL_PROVIDERS: dict[str, str] = {str(m["id"]): str(m["provider"]) for m in BYOK_MODELS}
 
 # Connect timeout for the Ollama client, matching pydantic-ai's default.
 LLM_CONNECT_TIMEOUT_S = 5
@@ -34,6 +49,8 @@ DRAFT_MAX_OUTPUT_TOKENS = 2048
 
 # Drops the headers the openai SDK would otherwise fill from OPENAI_ORG_ID / OPENAI_PROJECT_ID.
 _NO_ENV_HEADERS = {"OpenAI-Organization": omit, "OpenAI-Project": omit}
+# Drops the Authorization header the anthropic SDK would otherwise fill from ANTHROPIC_AUTH_TOKEN.
+_NO_ANTHROPIC_ENV_HEADERS = {"Authorization": anthropic_omit}
 
 async def _resolve_ollama_model(model_name: str | None = None) -> str:
     """Return the /api/tags name of a local model: the requested one, else OLLAMA_DEFAULT_MODEL, else the first pulled.
@@ -70,6 +87,73 @@ def _provider(base_url: str, api_key: str, http_client: httpx.AsyncClient) -> Op
     )
 
 
+def _anthropic_provider(base_url: str, api_key: str, http_client: httpx.AsyncClient) -> AnthropicProvider:
+    """An Anthropic provider whose destination, key and headers come from its arguments, never ANTHROPIC_* env."""
+    return AnthropicProvider(
+        anthropic_client=AsyncAnthropic(
+            base_url=base_url,
+            api_key=api_key,
+            http_client=http_client,
+            default_headers=_NO_ANTHROPIC_ENV_HEADERS,
+        )
+    )
+
+
+def byok_models() -> list[dict[str, object]]:
+    """Return BYOK models available for the configured provider keys.
+
+    BYOK_API_KEY is treated as an OpenAI key only (matching the desktop host's
+    byok_openai keychain wiring); Anthropic models are listed only when
+    BYOK_ANTHROPIC_API_KEY is set.
+    """
+    has_openai = bool(os.environ.get("BYOK_OPENAI_API_KEY") or os.environ.get("BYOK_API_KEY"))
+    has_anthropic = bool(os.environ.get("BYOK_ANTHROPIC_API_KEY"))
+    if has_openai and has_anthropic:
+        return [dict(m) for m in BYOK_MODELS]
+    allowed = "anthropic" if has_anthropic and not has_openai else "openai"
+    filtered = [dict(m, default=False) for m in BYOK_MODELS if m["provider"] == allowed]
+    if filtered:
+        filtered[0]["default"] = True
+    return filtered
+
+
+def _resolve_byok_target(model_name: str | None, api_key: str | None = None) -> tuple[str, str]:
+    """Resolve (provider_name, model_id) for a BYOK request."""
+    if model_name and model_name.strip():
+        name = model_name.strip()
+        if name in _BYOK_MODEL_PROVIDERS:
+            return _BYOK_MODEL_PROVIDERS[name], name
+        lower = name.lower()
+        if lower.startswith("anthropic:"):
+            return "anthropic", name.split(":", 1)[1].strip()
+        if lower.startswith("openai:"):
+            return "openai", name.split(":", 1)[1].strip()
+        if lower.startswith("claude-"):
+            return "anthropic", name
+        return "openai", name
+    if (
+        not api_key
+        and not os.environ.get("BYOK_OPENAI_API_KEY")
+        and not os.environ.get("BYOK_API_KEY")
+        and os.environ.get("BYOK_ANTHROPIC_API_KEY")
+    ):
+        return "anthropic", DEFAULT_ANTHROPIC_MODEL
+    return "openai", DEFAULT_OPENAI_MODEL
+
+
+def _resolve_byok_api_key(provider_name: str, api_key: str | None = None) -> str:
+    """Resolve the BYOK API key for the target provider, never reading inherited SDK env vars."""
+    if api_key:
+        return api_key
+    if provider_name == "anthropic":
+        resolved = os.environ.get("BYOK_ANTHROPIC_API_KEY")
+    else:
+        resolved = os.environ.get("BYOK_OPENAI_API_KEY") or os.environ.get("BYOK_API_KEY")
+    if not resolved:
+        raise ValueError(f"byok mode requires an API key for {provider_name}")
+    return resolved
+
+
 async def _build_agent(
     system_prompt: str = prompts.CHAT,
     model_name: str | None = None,
@@ -79,17 +163,22 @@ async def _build_agent(
 
     Branches on services.mode.current_mode(), never on whether a key happens
     to be present: a stray BYOK_API_KEY must not route an ollama-mode request
-    to OpenAI, and a byok-mode request must not silently fall back to Ollama
-    when no key is configured.
+    to OpenAI or Anthropic, and a byok-mode request must not silently fall back
+    to Ollama when no key is configured.
     """
     if mode.current_mode() == "byok":
-        resolved_api_key = api_key or os.environ.get("BYOK_API_KEY")
-        if not resolved_api_key:
-            raise ValueError("byok mode requires an API key")
-        # Only ever the public OpenAI host, so the default client may honour a corporate proxy: being httpx's
+        provider_name, resolved_model = _resolve_byok_target(model_name, api_key)
+        resolved_api_key = _resolve_byok_api_key(provider_name, api_key)
+        # Only ever the public provider host, so the default client may honour a corporate proxy: being httpx's
         # trust_env default, it follows HTTP(S)_PROXY/ALL_PROXY/NO_PROXY and trusts SSL_CERT_FILE/SSL_CERT_DIR.
-        provider = _provider(OPENAI_API_BASE_URL, resolved_api_key, cached_async_http_client(provider="openai"))
-        model = OpenAIModel(model_name or "gpt-4o-mini", provider=provider)
+        if provider_name == "anthropic":
+            provider = _anthropic_provider(
+                ANTHROPIC_API_BASE_URL, resolved_api_key, cached_async_http_client(provider="anthropic")
+            )
+            model = AnthropicModel(resolved_model, provider=provider)
+        else:
+            provider = _provider(OPENAI_API_BASE_URL, resolved_api_key, cached_async_http_client(provider="openai"))
+            model = OpenAIModel(resolved_model, provider=provider)
     else:
         if model_name and mode.is_cloud_model(model_name):
             raise ValueError(f"refusing cloud model {model_name!r} in ollama mode")
