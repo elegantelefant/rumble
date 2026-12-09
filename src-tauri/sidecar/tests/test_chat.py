@@ -4,6 +4,8 @@
 import json
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 # --- Chat CRUD via HTTP ---
 
 
@@ -142,8 +144,9 @@ async def test_follow_up_turn_sees_seeded_context(client, chat_id):
     assert [m["content"] for m in sent] == ["Clause 1: notice is 30 days.", "What is the notice period?"]
 
 
-async def test_seed_context_missing_text(client, chat_id):
-    resp = await client.post(f"/chats/{chat_id}/context", json={"text": ""})
+@pytest.mark.parametrize("text", ["", "   \n", None, 42, ["doc"]])
+async def test_seed_context_rejects_missing_or_non_text(client, chat_id, text):
+    resp = await client.post(f"/chats/{chat_id}/context", json={"text": text})
     assert resp.status_code == 422
 
 

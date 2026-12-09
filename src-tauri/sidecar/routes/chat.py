@@ -68,8 +68,8 @@ async def seed_context(chat_id: str, body: dict[str, Any]) -> dict:
     if not chat:
         raise HTTPException(status_code=404, detail="chat not found")
 
-    text = body.get("text", "")
-    if not text:
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
         raise HTTPException(status_code=422, detail="text is required")
 
     return await db.add_message(chat_id, "user", text)
