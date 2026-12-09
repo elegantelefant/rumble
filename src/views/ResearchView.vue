@@ -3,7 +3,8 @@ defineOptions({ name: "ResearchView" });
 import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { createResearchJob, waitForResearch } from "../api/sidecar";
+import { createResearchJob, listJobs, pollResearchResult, waitForResearch } from "../api/sidecar";
+import type { JobResponse } from "../api/models/jobResponse";
 import { useModels } from "../composables/models";
 import { useToast } from "../composables/toast";
 import type { ChatMessage } from "../types/chat";
@@ -19,6 +20,9 @@ type ResearchThread = {
   model: string;
   messages: ChatMessage[];
   isResearching: boolean;
+  // Sidecar jobs behind this thread; a restored thread is rebuilt from its one job on every load.
+  jobIds: string[];
+  restored?: boolean;
 };
 
 const toasts = useToast();
@@ -45,6 +49,7 @@ const threads = ref<ResearchThread[]>([
       "Mapped nexus triggers for five jurisdictions and highlighted withholding obligations for digital services.",
     model: "elefant-local",
     isResearching: false,
+    jobIds: [],
     messages: [
       {
         id: generateId(),
@@ -63,6 +68,7 @@ const threads = ref<ResearchThread[]>([
     summary: "Compiling supervisory guidance and recent enforcement actions involving data retention.",
     model: "elefant-local",
     isResearching: false,
+    jobIds: [],
     messages: [
       {
         id: generateId(),
@@ -73,6 +79,8 @@ const threads = ref<ResearchThread[]>([
     ],
   },
 ]);
+
+const sampleThreadIds = new Set(threads.value.map((thread) => thread.id));
 
 const activeThreadId = ref(threads.value[0]?.id ?? null);
 const prompt = ref("");
@@ -85,12 +93,74 @@ watch(modelInventory, (list) => {
   }
 }, { immediate: true });
 
+async function restoredThread(job: JobResponse): Promise<ResearchThread> {
+  const question = job.query ?? "Research question";
+  const thread: ResearchThread = {
+    id: job.id,
+    title: question.length > 80 ? `${question.slice(0, 80)}...` : question,
+    status: job.status === "completed" ? "complete" : job.status === "failed" ? "draft" : "running",
+    createdAt: job.created_at,
+    lastUpdated: job.completed_at ?? job.created_at,
+    summary: job.status === "failed" ? `Research failed: ${job.error ?? "unknown error"}` : "",
+    model: "",
+    isResearching: false,
+    jobIds: [job.id],
+    restored: true,
+    messages: [{ id: generateId(), role: "user", content: question, timestamp: formatTimestamp(new Date(job.created_at)) }],
+  };
+  if (job.status === "completed") {
+    const result = await pollResearchResult(job.id);
+    const answer = result.result ?? "No findings returned.";
+    thread.messages.push({
+      id: generateId(),
+      role: "assistant",
+      content: answer,
+      timestamp: formatTimestamp(new Date(thread.lastUpdated)),
+      citations: (result.sources ?? []).map((s) => s.title || s.url || s.id),
+    });
+    thread.summary = answer.slice(0, 180) + (answer.length > 180 ? "..." : "");
+  }
+  return thread;
+}
+
+// History lives in the sidecar's job store: restore it on every load, and drop threads
+// whose jobs are gone (deleted with all local data, or past retention).
+async function loadHistory() {
+  try {
+    const stored = await listJobs("research");
+    const storedIds = new Set(stored.map((job) => job.id));
+    const live = threads.value.filter(
+      (thread) => !thread.restored && (!thread.jobIds.length || thread.jobIds.some((id) => storedIds.has(id))),
+    );
+    const knownIds = new Set(live.flatMap((thread) => thread.jobIds));
+    const restored = await Promise.all(stored.filter((job) => !knownIds.has(job.id)).map(restoredThread));
+    const session = live.filter((thread) => !sampleThreadIds.has(thread.id));
+    const samples = live.filter((thread) => sampleThreadIds.has(thread.id));
+    threads.value = [...session, ...restored, ...samples];
+    if (!threads.value.some((thread) => thread.id === activeThreadId.value)) {
+      activeThreadId.value = threads.value[0]?.id ?? null;
+    }
+  } catch (error) {
+    toasts.addToast(`Couldn't load research history: ${typeof error === "string" ? error : String(error)}`, "error");
+  }
+}
+
+// A kept-alive view runs both hooks on its first mount; one load at a time.
+let historyLoad: Promise<void> | null = null;
+function reloadHistory() {
+  historyLoad ??= loadHistory().finally(() => {
+    historyLoad = null;
+  });
+}
+
 onMounted(() => {
   void loadModels();
+  reloadHistory();
 });
-// Kept alive: after a mode switch invalidates the list, reload on return.
+// Kept alive: after a mode switch invalidates the list, or local data is deleted, reload on return.
 onActivated(() => {
   void loadModels();
+  reloadHistory();
 });
 const showApiDocs = ref(false);
 const researchDocs = computed(() =>
@@ -115,6 +185,7 @@ function startNewThread() {
     summary: "No findings yet. Submit a question to begin the research pass.",
     model: selectedModel.value || "elefant-local",
     isResearching: false,
+    jobIds: [],
     messages: [
       {
         id: generateId(),
@@ -154,6 +225,7 @@ async function submitPrompt() {
   try {
     toasts.addToast("Research request sent to backend.", "info");
     const job = await createResearchJob({ question: content, model: selectedModel.value || undefined });
+    thread.jobIds.push(job.report_id);
     const result = await waitForResearch(job.report_id);
 
     if (result.status === "failed") {

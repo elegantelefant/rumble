@@ -5,6 +5,14 @@ import { mount } from "@vue/test-utils"
 import TranslationView from "../src/views/TranslationView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+import { flushPromises } from "@vue/test-utils"
+import { getJobResult, listJobs } from "../src/api/sidecar"
+
+vi.mock("../src/api/sidecar", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/api/sidecar")>()),
+  listJobs: vi.fn(),
+  getJobResult: vi.fn(),
+}))
 
 vi.mock("../src/modules/backend/backendClient", () => ({
   backendRegistry: { value: [] },
@@ -30,6 +38,7 @@ beforeEach(() => {
   // Every launch starts in local mode, where the fallback model is offered.
   backendMode.value = "ollama"
   vi.clearAllMocks()
+  vi.mocked(listJobs).mockResolvedValue([])
 })
 
 describe("TranslationView", () => {
@@ -104,5 +113,19 @@ describe("TranslationView", () => {
   it("renders translation notes", () => {
     const wrapper = mountTranslation()
     expect(wrapper.text()).toContain("terminology varies across jurisdictions")
+  })
+
+  it("restores translations kept by the sidecar into the history list", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-t1", type: "translate", status: "completed", query: "Le contrat est résilié.", created_at: "2026-12-08T09:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({ id: "job-t1", status: "completed", result: { translated_text: "The contract is terminated." } } as never)
+    vi.stubGlobal("confirm", () => true)  // the sample entry's text is in the editor
+    const wrapper = mountTranslation()
+    await flushPromises()
+
+    expect(listJobs).toHaveBeenCalledWith("translate")
+    await wrapper.findAll("button").find((b) => b.text().includes("Le contrat est résilié."))!.trigger("click")
+    expect((wrapper.findAll("textarea").at(-1)!.element as HTMLTextAreaElement).value).toBe("The contract is terminated.")
   })
 })

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 defineOptions({ name: "TranslationView" });
-import { computed, ref, watch } from "vue";
+import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { translate } from "../api/sidecar";
+import { getJobResult, listJobs, translate } from "../api/sidecar";
+import type { JobResponse } from "../api/models/jobResponse";
 import { useToast } from "../composables/toast";
 import { generateId } from "../utils/ids";
 
@@ -14,6 +15,7 @@ type TranslationJob = {
   status: "draft" | "complete";
   createdAt: string;
   lastUpdated: string;
+  restored?: boolean;
 };
 
 const targetLanguage = ref("es");
@@ -65,6 +67,42 @@ const translationDocs = computed(() =>
 );
 
 const toast = useToast();
+
+async function restoredTranslation(job: JobResponse): Promise<TranslationJob> {
+  const result = job.status === "completed" ? (await getJobResult(job.id)).result as { translated_text?: unknown } | undefined : undefined;
+  return {
+    id: job.id,
+    targetLanguage: "",
+    inputText: job.query ?? "",
+    outputText: typeof result?.translated_text === "string" ? result.translated_text : "",
+    status: job.status === "completed" ? "complete" : "draft",
+    createdAt: job.created_at,
+    lastUpdated: job.completed_at ?? job.created_at,
+    restored: true,
+  };
+}
+
+// Stored translations come from the sidecar's job store, rebuilt on every load so
+// deleted or expired ones disappear.
+async function loadHistory() {
+  try {
+    const restored = await Promise.all((await listJobs("translate")).map(restoredTranslation));
+    jobs.value = [...jobs.value.filter((job) => !job.restored), ...restored];
+    if (!jobs.value.some((job) => job.id === activeJobId.value)) activeJobId.value = jobs.value[0]?.id ?? null;
+  } catch (error) {
+    toast.addToast(`Couldn't load translation history: ${typeof error === "string" ? error : String(error)}`, "error");
+  }
+}
+
+// A kept-alive view runs both hooks on its first mount; one load at a time.
+let historyLoad: Promise<void> | null = null;
+function reloadHistory() {
+  historyLoad ??= loadHistory().finally(() => {
+    historyLoad = null;
+  });
+}
+onMounted(reloadHistory);
+onActivated(reloadHistory);
 
 async function runTranslation() {
   const input = sourceText.value.trim();

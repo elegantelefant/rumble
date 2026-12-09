@@ -6,6 +6,14 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import ResearchView from "../src/views/ResearchView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+import { flushPromises } from "@vue/test-utils"
+import { listJobs, pollResearchResult } from "../src/api/sidecar"
+
+vi.mock("../src/api/sidecar", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/api/sidecar")>()),
+  listJobs: vi.fn(),
+  pollResearchResult: vi.fn(),
+}))
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(),
@@ -36,6 +44,7 @@ beforeEach(() => {
   // Every launch starts in local mode, where the fallback model is offered.
   backendMode.value = "ollama"
   vi.clearAllMocks()
+  vi.mocked(listJobs).mockResolvedValue([])
 })
 
 describe("ResearchView", () => {
@@ -124,5 +133,19 @@ describe("ResearchView", () => {
     expect(link.text()).toBe("Elefant")
     await link.trigger("click")
     expect(openUrl).toHaveBeenCalledWith("https://elefant.legal")
+  })
+
+  it("restores research threads kept from an earlier session with their findings", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-r1", type: "research", status: "completed", query: "Is a click-wrap NDA enforceable?", created_at: "2026-12-08T09:00:00+00:00", completed_at: "2026-12-08T09:01:00+00:00" },
+    ])
+    vi.mocked(pollResearchResult).mockResolvedValue({ report_id: "job-r1", status: "completed", result: "Yes, where assent is clear.", sources: [{ id: "s1", title: "Specht v Netscape" }] } as never)
+    const wrapper = mountResearch()
+    await flushPromises()
+
+    expect(listJobs).toHaveBeenCalledWith("research")
+    await wrapper.findAll("button").find((b) => b.text().includes("Is a click-wrap NDA enforceable?"))!.trigger("click")
+    expect(wrapper.text()).toContain("Yes, where assent is clear.")
+    expect(wrapper.text()).toContain("Specht v Netscape")
   })
 })
