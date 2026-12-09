@@ -273,6 +273,7 @@ describe("release workflow and Windows sidecar wiring", () => {
     "utf8",
   );
 
+  // A release tag without the signing key must fail the build, never publish unsigned updater artifacts.
   it("wires TAURI_SIGNING_PRIVATE_KEY, createUpdaterArtifacts, and VITE_UPDATES_PUBLISHED in build.yml", () => {
     const buildSection = buildWorkflow.slice(0, buildWorkflow.indexOf("  release:"));
     const failClosedIndex = buildSection.indexOf(
