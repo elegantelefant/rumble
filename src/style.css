@@ -85,6 +85,9 @@
   --transition-fast: 150ms ease;
   --transition-normal: 250ms ease;
   --transition-slow: 350ms ease;
+
+  --ease-breath: cubic-bezier(0.37, 0, 0.63, 1);
+  --duration-breath: 4000ms;
 }
 
 body {
@@ -144,10 +147,6 @@ h3,
   @apply inline-flex items-center gap-2 rounded-full border border-[var(--border)] px-3 py-1 text-xs font-medium text-[var(--foreground)];
 }
 
-.spinner {
-  @apply inline-block h-4 w-4 animate-spin rounded-full border-2 border-[var(--primary)] border-t-transparent;
-}
-
 .btn-primary {
   @apply inline-flex items-center justify-center gap-2 rounded-md bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] shadow-sm transition;
 }
@@ -191,17 +190,27 @@ h3,
   @apply mr-8 rounded-lg border-l-4 border-[var(--border)] bg-[var(--card)] p-4;
 }
 
-.loading {
-  animation: pulse 2s infinite;
-}
-
-@keyframes pulse {
+@keyframes breath {
   0%,
   100% {
-    opacity: 1;
+    opacity: 0.35;
+    transform: scale(0.92);
   }
   50% {
-    opacity: 0.5;
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-breath {
+  animation: breath var(--duration-breath) var(--ease-breath) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-breath {
+    animation: none;
+    opacity: 0.72;
+    transform: none;
   }
 }
 

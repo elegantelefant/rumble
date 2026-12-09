@@ -13,13 +13,14 @@ import { formatSize } from "../utils";
 import type { ReviewResponse } from "../api/models/reviewResponse";
 import type { ReviewIssue } from "../api/models/reviewIssue";
 import type { ReviewIssueKind } from "../api/models/reviewIssueKind";
+import BreathMark from "../components/BreathMark.vue";
 
 const toasts = useToast();
 const router = useRouter();
 
 // Only local (Ollama) mode keeps a document local; BYOK and Premium
 // send its text to a provider for review. Read the same mode as TopBar's pill
-// and make no claim until it is known — including when reading it fails.
+// and make no claim until it is known, including when reading it fails.
 // Shared rather than read on mount: this view is kept alive, so a mount-time
 // read would go stale after a switch in Settings.
 const confidentiality = computed(() => CONFIDENTIALITY[confidentialityOf(backendMode.value)]);
@@ -128,7 +129,7 @@ function handleInputChange(event: Event) {
   const input = event.target as HTMLInputElement | null;
   handleFiles(input?.files ?? null);
   // Reset so picking the identical file again still changes the input's
-  // value and fires `change` — otherwise the browser never re-fires it.
+  // value and fires `change`; otherwise the browser never re-fires it.
   if (input) input.value = "";
 }
 
@@ -204,7 +205,7 @@ function formatReviewIssue(issue: ReviewIssue, index: number): string {
   // No markdown rendering here (plain-text <p>), so "**" would show up as
   // literal asterisks rather than bold -- the label alone, undecorated,
   // reads better than fake-bold markup that never renders as bold.
-  const lines = [`${index + 1}. ${issueKindLabel(issue.kind)} — ${message}`];
+  const lines = [`${index + 1}. ${issueKindLabel(issue.kind)}: ${message}`];
   if (issue.location) {
     lines.push(`   Location: ${issue.location}`);
   }
@@ -234,7 +235,7 @@ async function queueInitialReview(file: UploadedFile, fileText: string) {
     session.elapsedMs = 0;
 
     if (result.status === "failed") {
-      throw new Error("Review failed — the AI could not process this document.");
+      throw new Error("Review failed: the AI could not process this document.");
     }
 
     // 3. Extract summary and issues from result. get_review_result now
@@ -301,7 +302,7 @@ async function askQuestion() {
   if (!session || !question.value.trim() || isSending.value) return;
 
   if (!session.chatId) {
-    toasts.addToast("No chat session — please re-upload the document.", "error");
+    toasts.addToast("No chat session. Please re-upload the document.", "error");
     return;
   }
 
@@ -525,7 +526,7 @@ const workflowSteps = [
                 {{ activeSession.file.name }}
               </h2>
               <p v-if="activeSession.file.isSample" class="text-sm text-[var(--primary-600)]">
-                Sample document — synthetic NDA with fictional parties.
+                Sample document: synthetic NDA with fictional parties.
               </p>
               <p class="text-xs text-[var(--primary-500)]">
                 {{ formatSize(activeSession.file.size) }} • Session since {{ new Date(activeSession.file.lastReviewedAt).toLocaleDateString() }}
@@ -551,7 +552,7 @@ const workflowSteps = [
                 }}
               </span>
               <span v-if="isSyncingBackend" class="flex items-center gap-2 text-xs text-[var(--primary-500)]">
-                <span class="spinner"></span> Syncing with backend...
+                <BreathMark /> Syncing with backend...
               </span>
               <button class="btn-secondary text-xs" type="button">
                 Export Session
