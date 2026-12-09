@@ -673,3 +673,94 @@ async def test_cancel_leaves_a_completed_job_unchanged(client):
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
     assert response.json()["result"] == {"draft": "Finished."}
+
+
+# --- History (GET /jobs) ---
+
+async def _job_at(job_type: str, request: dict, created_at: str) -> str:
+    from services import db
+
+    job = await db.create_job(job_type, json.dumps(request))
+    await db._get_db().execute("UPDATE jobs SET created_at = ? WHERE id = ?", (created_at, job["id"]))
+    await db._get_db().commit()
+    return job["id"]
+
+
+def _days_ago(days: float) -> str:
+    from datetime import UTC, datetime, timedelta
+
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+
+async def test_list_jobs_returns_only_the_requested_type_newest_first_with_the_users_words(client):
+    older = await _job_at("research", {"question": "Limitation period for contract claims?"}, _days_ago(2))
+    newer = await _job_at("research", {"question": "Is a click-wrap NDA enforceable?"}, _days_ago(1))
+    await _job_at("draft", {"prompt": "Draft an NDA"}, _days_ago(1))
+
+    resp = await client.get("/jobs", params={"type": "research"})
+
+    assert resp.status_code == 200
+    assert [(j["id"], j["query"]) for j in resp.json()["jobs"]] == [
+        (newer, "Is a click-wrap NDA enforceable?"),
+        (older, "Limitation period for contract claims?"),
+    ]
+
+
+async def test_list_jobs_leaves_out_jobs_past_the_retention_window(client):
+    kept = await _job_at("draft", {"prompt": "Recent draft"}, _days_ago(29))
+    await _job_at("draft", {"prompt": "Expired draft"}, _days_ago(31))
+
+    resp = await client.get("/jobs", params={"type": "draft"})
+
+    assert [j["id"] for j in resp.json()["jobs"]] == [kept]
+
+
+async def test_list_jobs_filters_by_status(client):
+    from services import db
+
+    done = await _job_at("draft", {"prompt": "Finished draft"}, _days_ago(1))
+    await db.set_job_result(done, result=json.dumps({"draft": "Text", "warnings": []}))
+    await _job_at("draft", {"prompt": "Queued draft"}, _days_ago(1))
+
+    resp = await client.get("/jobs", params={"type": "draft", "status": "completed"})
+
+    assert [(j["id"], j["status"]) for j in resp.json()["jobs"]] == [(done, "completed")]
+
+
+async def test_list_jobs_keeps_history_across_a_sidecar_relaunch(client, tmp_data_dir):
+    from services import db
+
+    job_id = await _job_at("research", {"question": "Survives a restart?"}, _days_ago(1))
+    await db.close_db()
+    await db.init_db(tmp_data_dir)
+
+    resp = await client.get("/jobs", params={"type": "research"})
+
+    assert [j["id"] for j in resp.json()["jobs"]] == [job_id]
+
+
+async def test_list_jobs_is_empty_once_local_data_is_deleted(client, tmp_data_dir):
+    from pathlib import Path
+
+    from services import db
+
+    await _job_at("research", {"question": "Deleted with everything else"}, _days_ago(1))
+    await db.close_db()
+    for path in Path(tmp_data_dir).iterdir():  # what delete_all_local_data does before respawning the sidecar
+        path.unlink()
+    await db.init_db(tmp_data_dir)
+
+    resp = await client.get("/jobs", params={"type": "research"})
+
+    assert resp.json()["jobs"] == []
+
+
+async def test_job_result_is_readable_by_id_whatever_its_type(client):
+    from services import db
+
+    job_id = await _job_at("draft", {"prompt": "Restored draft"}, _days_ago(1))
+    await db.set_job_result(job_id, result=json.dumps({"draft": "Restored text", "warnings": []}))
+
+    resp = await client.get(f"/jobs/{job_id}/result")
+
+    assert resp.json() == {"id": job_id, "status": "completed", "result": {"draft": "Restored text", "warnings": []}}
