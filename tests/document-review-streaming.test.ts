@@ -1,5 +1,5 @@
-// ABOUTME: Tests for DocumentReviewView.vue's streamed follow-up answers.
-// ABOUTME: Partial text must render while the stream is still open, not only once it finishes.
+// ABOUTME: Tests for DocumentReviewView.vue's review-chat seeding and streamed follow-up answers.
+// ABOUTME: Upload seeds context with no model call; partial text renders while the stream is open.
 
 import { mount, flushPromises } from "@vue/test-utils"
 import { invoke } from "@tauri-apps/api/core"
@@ -9,6 +9,7 @@ import {
   createChat,
   createReviewJob,
   extractDocument,
+  seedContext,
   sendMessage,
   streamMessage,
   waitForJob,
@@ -22,6 +23,7 @@ vi.mock("../src/api/sidecar", () => ({
   createChat: vi.fn(),
   createReviewJob: vi.fn(),
   extractDocument: vi.fn(),
+  seedContext: vi.fn(),
   sendMessage: vi.fn(),
   streamMessage: vi.fn(),
   waitForJob: vi.fn(),
@@ -51,6 +53,17 @@ async function mountWithReadySession() {
   await flushPromises()
   return wrapper
 }
+
+describe("DocumentReviewView review chat seeding", () => {
+  it("seeds the document into the review chat without a model call", async () => {
+    await mountWithReadySession()
+
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(seedContext).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(seedContext).mock.calls[0][0]).toBe("chat-1")
+    expect(vi.mocked(seedContext).mock.calls[0][1]).toContain("clause one")
+  })
+})
 
 describe("DocumentReviewView streamed answer", () => {
   it("renders partial text before the stream finishes", async () => {
