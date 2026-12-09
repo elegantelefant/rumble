@@ -15,8 +15,6 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_opener::OpenerExt;
-use trash::delete;
-use walkdir::WalkDir;
 use docx_rs::{Docx, Paragraph, Run};
 use percent_encoding::percent_decode_str;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -267,69 +265,6 @@ impl AppState {
             sidecar_port: Some(port),
         })
     }
-}
-
-// --- Path validation ---
-
-fn validate_user_path(path: &str) -> Result<PathBuf, String> {
-    let canonical = std::fs::canonicalize(path).map_err(|e| format!("invalid path: {}", e))?;
-    let home = dirs::home_dir().ok_or_else(|| "cannot determine home directory".to_string())?;
-    let temp = std::env::temp_dir();
-    let allowed_roots: Vec<PathBuf> = vec![home, temp];
-    let allowed = allowed_roots
-        .iter()
-        .any(|root| canonical.starts_with(std::fs::canonicalize(root).unwrap_or(root.clone())));
-    if !allowed {
-        return Err(format!(
-            "path {} is outside allowed directories",
-            canonical.display()
-        ));
-    }
-    Ok(canonical)
-}
-
-// --- Filesystem commands (existing) ---
-
-#[derive(serde::Serialize)]
-struct FileInfo {
-    pub path: String,
-    pub size: u64,
-    pub modified: String,
-}
-
-#[tauri::command]
-fn scan_folder(path: String) -> Result<Vec<FileInfo>, String> {
-    let validated = validate_user_path(&path)?;
-    let mut files = Vec::new();
-    for entry in WalkDir::new(validated).max_depth(10).into_iter().filter_map(|e| e.ok()) {
-        let metadata = entry.metadata().map_err(|e| e.to_string())?;
-        if metadata.is_file() {
-            let size = metadata.len();
-            let modified = metadata
-                .modified()
-                .map_err(|e| e.to_string())
-                .and_then(|time| {
-                    let datetime: chrono::DateTime<chrono::Local> = time.into();
-                    Ok(datetime.format("%Y-%m-%d %H:%M:%S").to_string())
-                })
-                .unwrap_or_else(|_| "unknown".to_string());
-            files.push(FileInfo {
-                path: entry.path().display().to_string(),
-                size,
-                modified,
-            });
-            if files.len() >= 10_000 {
-                break;
-            }
-        }
-    }
-    Ok(files)
-}
-
-#[tauri::command]
-fn move_to_trash(path: String) -> Result<(), String> {
-    let validated = validate_user_path(&path)?;
-    delete(&validated).map_err(|e| e.to_string())
 }
 
 // --- API proxy ---
@@ -945,15 +880,6 @@ fn auth_store_token(token: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn auth_get_token() -> Result<Option<String>, String> {
-    match keyring_entry("auth_token")?.get_password() {
-        Ok(t) => Ok(Some(t)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-#[tauri::command]
 fn auth_clear_token() -> Result<(), String> {
     match keyring_entry("auth_token")?.delete_credential() {
         Ok(()) => Ok(()),
@@ -982,15 +908,22 @@ fn store_api_key(app: AppHandle, state: State<'_, AppState>, provider: String, k
     after_key_change(&state, &provider, KeyChange::Stored, || respawn_or_stop(&app))
 }
 
-#[tauri::command]
-fn get_api_key(provider: String) -> Result<Option<String>, String> {
-    validate_provider(&provider)?;
+/// Host-only: the raw key goes to the sidecar's spawn env, never across IPC.
+fn read_api_key(provider: &str) -> Result<Option<String>, String> {
+    validate_provider(provider)?;
     let entry_name = format!("byok_{}", provider);
     match keyring_entry(&entry_name)?.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Whether the keychain holds a key for `provider`. The webview gets a
+/// boolean only, never the secret.
+#[tauri::command]
+fn has_api_key(provider: String) -> Result<bool, String> {
+    read_api_key(&provider).map(|key| key.is_some())
 }
 
 #[tauri::command]
@@ -1056,7 +989,19 @@ fn get_backend_mode(state: State<'_, AppState>) -> BackendMode {
 /// Ok(true) when the mode changed and the sidecar is restarting, Ok(false)
 /// when it was already in that mode and nothing happened.
 fn set_backend_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -> Result<bool, String> {
-    apply_mode(&state, parse_mode(&mode)?, || spawn_sidecar(&app))
+    apply_mode(&state, selectable_mode(&mode, BYOK_SELECTABLE)?, || spawn_sidecar(&app))
+}
+
+/// v1 ships Ollama-only: BYOK is selectable in dev builds only, matching
+/// SettingsView's BYOK_SELECTABLE. Enforced here, not just in the webview.
+const BYOK_SELECTABLE: bool = cfg!(debug_assertions);
+const BYOK_NOT_SELECTABLE: &str = "Your own key mode is not available in this version.";
+
+fn selectable_mode(mode: &str, byok_selectable: bool) -> Result<BackendMode, String> {
+    match parse_mode(mode)? {
+        BackendMode::Byok if !byok_selectable => Err(BYOK_NOT_SELECTABLE.to_string()),
+        parsed => Ok(parsed),
+    }
 }
 
 fn parse_mode(mode: &str) -> Result<BackendMode, String> {
@@ -1188,7 +1133,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
 
     let mode = state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let byok_key = match mode {
-        BackendMode::Byok => get_api_key(BYOK_KEY_PROVIDER.to_string())?,
+        BackendMode::Byok => read_api_key(BYOK_KEY_PROVIDER)?,
         _ => None,
     };
     let mode_env = sidecar_mode_env(&mode, byok_key)?;
@@ -1589,15 +1534,6 @@ async fn delete_all_local_data(app: AppHandle) -> Result<bool, String> {
         }
         (Ok(()), Ok(())) => Ok(true),
     }
-}
-
-/// Returns the shared secret for the one frontend path that talks to the
-/// sidecar directly (SSE streaming, which can't go through `api_call`).
-/// Kept separate from `sidecar_status` so the secret doesn't appear in
-/// routine status payloads that end up in devtools or log captures.
-#[tauri::command]
-fn sidecar_secret(state: State<'_, AppState>) -> String {
-    state.secret.clone()
 }
 
 #[tauri::command]
@@ -2025,19 +1961,15 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // Filesystem
-            scan_folder,
-            move_to_trash,
             // API proxy
             api_call,
             extract_document,
             stream_message,
             // Auth / keychain
             auth_store_token,
-            auth_get_token,
             auth_clear_token,
             store_api_key,
-            get_api_key,
+            has_api_key,
             delete_api_key,
             // Backend mode
             get_backend_mode,
@@ -2408,6 +2340,38 @@ mod tests {
         assert_eq!(secret, None);
     }
 
+    // --- set_backend_mode: BYOK only where it is selectable ---
+
+    #[test]
+    fn selectable_mode_refuses_byok_when_not_selectable() {
+        assert_eq!(selectable_mode("byok", false), Err(BYOK_NOT_SELECTABLE.to_string()));
+    }
+
+    #[test]
+    fn selectable_mode_allows_byok_only_when_selectable() {
+        assert_eq!(selectable_mode("byok", true), Ok(BackendMode::Byok));
+        assert_eq!(selectable_mode("ollama", false), Ok(BackendMode::Ollama));
+        assert_eq!(selectable_mode("nope", true), Err("unknown backend mode: nope".to_string()));
+    }
+
+    // --- IPC surface: no filesystem walk or raw secrets for the webview ---
+
+    #[test]
+    fn invoke_handler_exposes_no_home_filesystem_or_raw_secret_commands() {
+        let source = include_str!("lib.rs");
+        let start = source.find(concat!("generate_handler", "![")).unwrap();
+        let handlers = &source[start..start + source[start..].find("])").unwrap()];
+        for removed in ["scan_folder", "move_to_trash", "auth_get_token", "get_api_key", "sidecar_secret"] {
+            assert!(!handlers.contains(removed), "{} is still an IPC command", removed);
+        }
+        assert!(handlers.contains("has_api_key"));
+    }
+
+    #[test]
+    fn has_api_key_refuses_an_unknown_provider_before_touching_the_keychain() {
+        assert_eq!(has_api_key("evil".to_string()), Err("unknown provider: evil".to_string()));
+    }
+
     // --- parse_mode ---
 
     #[test]
@@ -2622,81 +2586,6 @@ mod tests {
     #[test]
     fn backend_mode_invalid_string_errors() {
         let result: Result<BackendMode, _> = serde_json::from_str("\"invalid\"");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn file_info_serializes_to_json() {
-        let info = FileInfo {
-            path: "/tmp/test.txt".to_string(),
-            size: 1024,
-            modified: "2025-01-01 00:00:00".to_string(),
-        };
-        let json = serde_json::to_value(&info).unwrap();
-        assert_eq!(json["path"], "/tmp/test.txt");
-        assert_eq!(json["size"], 1024);
-        assert_eq!(json["modified"], "2025-01-01 00:00:00");
-    }
-
-    // --- scan_folder ---
-
-    fn home_tempdir() -> tempfile::TempDir {
-        let home = dirs::home_dir().expect("need $HOME for tests");
-        tempfile::tempdir_in(home).unwrap()
-    }
-
-    #[test]
-    fn scan_folder_empty_directory() {
-        let dir = home_tempdir();
-        let result = scan_folder(dir.path().to_string_lossy().to_string()).unwrap();
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn scan_folder_with_files() {
-        let dir = home_tempdir();
-        let file_path = dir.path().join("test.txt");
-        let mut f = std::fs::File::create(&file_path).unwrap();
-        f.write_all(b"hello world").unwrap();
-
-        let result = scan_folder(dir.path().to_string_lossy().to_string()).unwrap();
-        assert_eq!(result.len(), 1);
-        assert!(result[0].path.contains("test.txt"));
-        assert_eq!(result[0].size, 11); // "hello world" = 11 bytes
-        assert!(!result[0].modified.is_empty());
-    }
-
-    #[test]
-    fn scan_folder_nested_directories() {
-        let dir = home_tempdir();
-        let sub = dir.path().join("subdir");
-        std::fs::create_dir_all(&sub).unwrap();
-        std::fs::File::create(dir.path().join("root.txt")).unwrap();
-        std::fs::File::create(sub.join("nested.txt")).unwrap();
-
-        let result = scan_folder(dir.path().to_string_lossy().to_string()).unwrap();
-        assert_eq!(result.len(), 2);
-        let paths: Vec<&str> = result.iter().map(|f| f.path.as_str()).collect();
-        assert!(paths.iter().any(|p| p.contains("root.txt")));
-        assert!(paths.iter().any(|p| p.contains("nested.txt")));
-    }
-
-    #[test]
-    fn scan_folder_nonexistent_returns_error() {
-        let home = dirs::home_dir().expect("need $HOME");
-        let result = scan_folder(
-            home.join("nonexistent-rumble-test-dir-xyz")
-                .to_string_lossy()
-                .to_string(),
-        );
-        assert!(result.is_err());
-    }
-
-    // --- move_to_trash ---
-
-    #[test]
-    fn move_to_trash_nonexistent_file_errors() {
-        let result = move_to_trash("/tmp/nonexistent-rumble-test-file-xyz".to_string());
         assert!(result.is_err());
     }
 
@@ -4047,41 +3936,6 @@ mod tests {
             serde_json::to_value(StreamEvent::Error("e".into())).unwrap(),
             serde_json::json!({"type": "error", "value": "e"})
         );
-    }
-
-    // --- validate_user_path ---
-
-    #[test]
-    fn validate_user_path_accepts_home_subdir() {
-        let home = dirs::home_dir().expect("need $HOME");
-        let dir = tempfile::tempdir_in(&home).unwrap();
-        let result = validate_user_path(&dir.path().to_string_lossy());
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn validate_user_path_rejects_etc_passwd() {
-        let result = validate_user_path("/etc/passwd");
-        assert!(result.is_err());
-        assert!(
-            result.unwrap_err().contains("outside allowed directories"),
-            "should reject /etc/passwd"
-        );
-    }
-
-    #[test]
-    fn validate_user_path_rejects_traversal() {
-        let home = dirs::home_dir().expect("need $HOME");
-        let traversal = format!("{}/../../../etc/passwd", home.display());
-        let result = validate_user_path(&traversal);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn validate_user_path_rejects_nonexistent() {
-        let result = validate_user_path("/nonexistent/path/xyz");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("invalid path"));
     }
 
     fn settings_with_templates_path(path: &str) -> Settings {

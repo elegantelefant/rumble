@@ -537,14 +537,24 @@ describe("SettingsView", () => {
 
   it("loads stored keys from keychain on mount", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "get_api_key" && args?.provider === "openai") return "sk-stored"
+      if (cmd === "has_api_key") return args?.provider === "openai"
       return undefined
     })
     const wrapper = mountSettings()
     await vi.advanceTimersByTimeAsync(0)
-    expect(invoke).toHaveBeenCalledWith("get_api_key", { provider: "openai" })
-    expect(invoke).toHaveBeenCalledWith("get_api_key", { provider: "anthropic" })
+    expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "openai" })
+    expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "anthropic" })
     expect(wrapper.text()).toContain("OpenAI")
+  })
+
+  it("never asks the host for a raw keychain secret", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "has_api_key" ? true : undefined))
+    mountSettings()
+    await vi.advanceTimersByTimeAsync(0)
+    const commands = vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)
+    expect(commands).toContain("has_api_key")
+    expect(commands).not.toContain("get_api_key")
+    expect(commands).not.toContain("auth_get_token")
   })
 
   it("shows error toast when keychain invoke fails", async () => {
@@ -724,7 +734,7 @@ describe("SettingsView processing mode", () => {
     let hostMode = "byok"
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
       if (cmd === "get_backend_mode") return hostMode
-      if (cmd === "get_api_key") return args?.provider === "openai" ? "sk-stored" : null
+      if (cmd === "has_api_key") return args?.provider === "openai"
       if (cmd === "delete_api_key") hostMode = "ollama"
       return undefined
     })
@@ -787,7 +797,7 @@ describe("SettingsView key changes that the local service fails to follow", () =
         stored = args!.key as string
         throw SAVED_BUT
       }
-      if (cmd === "get_api_key") return args?.provider === "openai" ? stored : null
+      if (cmd === "has_api_key") return args?.provider === "openai" && stored !== null
       return undefined
     })
     const wrapper = mountSettings()
@@ -800,7 +810,7 @@ describe("SettingsView key changes that the local service fails to follow", () =
   it("does not list a key the keychain refused", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "store_api_key") throw "keychain locked"
-      if (cmd === "get_api_key") return null
+      if (cmd === "has_api_key") return false
       return undefined
     })
     const wrapper = mountSettings()
@@ -817,7 +827,7 @@ describe("SettingsView key changes that the local service fails to follow", () =
         stored = null
         throw REMOVED_BUT
       }
-      if (cmd === "get_api_key") return args?.provider === "openai" ? stored : null
+      if (cmd === "has_api_key") return args?.provider === "openai" && stored !== null
       if (cmd === "get_backend_mode") return "ollama"
       return undefined
     })
