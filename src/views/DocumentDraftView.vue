@@ -87,7 +87,8 @@ async function loadDraftHistory() {
   try {
     draftHistory.value = await listJobs("draft");
   } catch (error) {
-    toasts.addToast(`Couldn't load draft history: ${typeof error === "string" ? error : String(error)}`, "error");
+    // Kept as it was; the next load retries, as the model list does.
+    console.error("Failed to load draft history from sidecar:", error);
   }
 }
 onMounted(loadDraftHistory);

@@ -90,7 +90,8 @@ async function loadHistory() {
     jobs.value = [...jobs.value.filter((job) => !job.restored), ...restored];
     if (!jobs.value.some((job) => job.id === activeJobId.value)) activeJobId.value = jobs.value[0]?.id ?? null;
   } catch (error) {
-    toast.addToast(`Couldn't load translation history: ${typeof error === "string" ? error : String(error)}`, "error");
+    // Kept as it was; the next load retries, as the model list does.
+    console.error("Failed to load translation history from sidecar:", error);
   }
 }
 

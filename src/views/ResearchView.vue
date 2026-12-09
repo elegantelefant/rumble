@@ -141,7 +141,8 @@ async function loadHistory() {
       activeThreadId.value = threads.value[0]?.id ?? null;
     }
   } catch (error) {
-    toasts.addToast(`Couldn't load research history: ${typeof error === "string" ? error : String(error)}`, "error");
+    // Kept as it was; the next load retries, as the model list does.
+    console.error("Failed to load research history from sidecar:", error);
   }
 }
 
