@@ -109,16 +109,22 @@ async function restoredThread(job: JobResponse): Promise<ResearchThread> {
     messages: [{ id: generateId(), role: "user", content: question, timestamp: formatTimestamp(new Date(job.created_at)) }],
   };
   if (job.status === "completed") {
-    const result = await pollResearchResult(job.id);
-    const answer = result.result ?? "No findings returned.";
-    thread.messages.push({
-      id: generateId(),
-      role: "assistant",
-      content: answer,
-      timestamp: formatTimestamp(new Date(thread.lastUpdated)),
-      citations: (result.sources ?? []).map((s) => s.title || s.url || s.id),
-    });
-    thread.summary = answer.slice(0, 180) + (answer.length > 180 ? "..." : "");
+    try {
+      const result = await pollResearchResult(job.id);
+      const answer = result.result ?? "No findings returned.";
+      thread.messages.push({
+        id: generateId(),
+        role: "assistant",
+        content: answer,
+        timestamp: formatTimestamp(new Date(thread.lastUpdated)),
+        citations: (result.sources ?? []).map((s) => s.title || s.url || s.id),
+      });
+      thread.summary = answer.slice(0, 180) + (answer.length > 180 ? "..." : "");
+    } catch (error) {
+      // One unreadable job keeps its question in the list rather than failing the whole history.
+      console.error(`Failed to load research findings for job ${job.id}:`, error);
+      thread.summary = "Findings couldn't be loaded.";
+    }
   }
   return thread;
 }
@@ -126,23 +132,33 @@ async function restoredThread(job: JobResponse): Promise<ResearchThread> {
 // History lives in the sidecar's job store: restore it on every load, and drop threads
 // whose jobs are gone (deleted with all local data, or past retention).
 async function loadHistory() {
+  let stored: JobResponse[];
   try {
-    const stored = await listJobs("research");
-    const storedIds = new Set(stored.map((job) => job.id));
-    const live = threads.value.filter(
-      (thread) => !thread.restored && (!thread.jobIds.length || thread.jobIds.some((id) => storedIds.has(id))),
-    );
-    const knownIds = new Set(live.flatMap((thread) => thread.jobIds));
-    const restored = await Promise.all(stored.filter((job) => !knownIds.has(job.id)).map(restoredThread));
-    const session = live.filter((thread) => !sampleThreadIds.has(thread.id));
-    const samples = live.filter((thread) => sampleThreadIds.has(thread.id));
-    threads.value = [...session, ...restored, ...samples];
-    if (!threads.value.some((thread) => thread.id === activeThreadId.value)) {
-      activeThreadId.value = threads.value[0]?.id ?? null;
-    }
+    stored = await listJobs("research");
   } catch (error) {
     // Kept as it was; the next load retries, as the model list does.
     console.error("Failed to load research history from sidecar:", error);
+    return;
+  }
+  const sessionJobIds = new Set(threads.value.filter((thread) => !thread.restored).flatMap((thread) => thread.jobIds));
+  const shown = new Map(threads.value.filter((thread) => thread.restored).map((thread) => [thread.id, thread]));
+  const restored = await Promise.all(
+    stored.filter((job) => !sessionJobIds.has(job.id)).map((job) => shown.get(job.id) ?? restoredThread(job)),
+  );
+  // Read the list again after the fetches: a thread started or submitted meanwhile stays.
+  const storedIds = new Set(stored.map((job) => job.id));
+  const live = threads.value.filter(
+    (thread) => !thread.restored
+      && (thread.isResearching || !thread.jobIds.length || thread.jobIds.some((id) => storedIds.has(id))),
+  );
+  const liveJobIds = new Set(live.flatMap((thread) => thread.jobIds));
+  threads.value = [
+    ...live.filter((thread) => !sampleThreadIds.has(thread.id)),
+    ...restored.filter((thread) => !liveJobIds.has(thread.id)),
+    ...live.filter((thread) => sampleThreadIds.has(thread.id)),
+  ];
+  if (!threads.value.some((thread) => thread.id === activeThreadId.value)) {
+    activeThreadId.value = threads.value[0]?.id ?? null;
   }
 }
 
@@ -210,6 +226,8 @@ async function submitPrompt() {
   }
 
   thread.isResearching = true;
+  // A follow-up makes a restored thread this session's own, so a reload keeps it whole.
+  thread.restored = false;
   const content = prompt.value.trim();
   prompt.value = "";
 
