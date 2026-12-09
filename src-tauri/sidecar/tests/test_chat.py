@@ -1,5 +1,5 @@
 # ABOUTME: Tests for chat CRUD and messaging endpoints.
-# ABOUTME: Covers create, list, get, delete, update, message send, and SSE stream.
+# ABOUTME: Covers create, list, get, delete, update, context seeding, message send, and SSE stream.
 
 import json
 from unittest.mock import AsyncMock, patch
@@ -117,6 +117,39 @@ async def test_conversation_accumulates(client, chat_id):
     resp = await client.get(f"/chats/{chat_id}/messages")
     messages = resp.json()["messages"]
     assert len(messages) == 4  # 2 user + 2 assistant
+
+
+# --- Context seeding ---
+
+
+async def test_seed_context_stores_document_without_calling_llm(client, chat_id):
+    with (
+        patch("services.llm.send_message", new=AsyncMock()) as send,
+        patch("services.llm.stream_message") as stream,
+    ):
+        resp = await client.post(f"/chats/{chat_id}/context", json={"text": "Clause 1: notice is 30 days."})
+    assert resp.status_code == 200
+    assert send.await_count + stream.call_count == 0
+    messages = (await client.get(f"/chats/{chat_id}/messages")).json()["messages"]
+    assert [(m["role"], m["content"]) for m in messages] == [("user", "Clause 1: notice is 30 days.")]
+
+
+async def test_follow_up_turn_sees_seeded_context(client, chat_id):
+    await client.post(f"/chats/{chat_id}/context", json={"text": "Clause 1: notice is 30 days."})
+    with patch("services.llm.send_message", new=AsyncMock(return_value="30 days.")) as send:
+        await client.post(f"/chats/{chat_id}/message", json={"text": "What is the notice period?"})
+    sent = send.await_args.args[0]
+    assert [m["content"] for m in sent] == ["Clause 1: notice is 30 days.", "What is the notice period?"]
+
+
+async def test_seed_context_missing_text(client, chat_id):
+    resp = await client.post(f"/chats/{chat_id}/context", json={"text": ""})
+    assert resp.status_code == 422
+
+
+async def test_seed_context_nonexistent_chat(client):
+    resp = await client.post("/chats/no-such-id/context", json={"text": "doc"})
+    assert resp.status_code == 404
 
 
 # --- SSE Streaming ---

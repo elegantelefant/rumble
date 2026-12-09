@@ -4,7 +4,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import sampleNda from "../assets/sample-nda.txt?raw";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { createChat, createReviewJob, extractDocument, sendMessage, streamMessage, waitForJob } from "../api/sidecar";
+import { createChat, createReviewJob, extractDocument, seedContext, streamMessage, waitForJob } from "../api/sidecar";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
 import type { ChatMessage } from "../types/chat";
@@ -270,8 +270,9 @@ async function queueInitialReview(file: UploadedFile, fileText: string) {
     const chat = await createChat(file.name);
     session.chatId = chat.id;
 
-    // Seed the chat with the document context so follow-ups have context
-    await sendMessage(chat.id, `I've uploaded a document called "${file.name}". Here is the text:\n\n${fileText}\n\nThe initial review summary is:\n${summary}`);
+    // Seed the chat with the document context so follow-ups have context,
+    // without a second model call over the whole document
+    await seedContext(chat.id, `I've uploaded a document called "${file.name}". Here is the text:\n\n${fileText}\n\nThe initial review summary is:\n${summary}`);
 
     session.reviewStatus = "ready";
     session.file.lastReviewedAt = new Date().toISOString();

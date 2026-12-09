@@ -58,6 +58,14 @@ export async function sendMessage(
   });
 }
 
+/** Store context as a user turn without a model call; later turns see it. */
+export async function seedContext(chatId: string, text: string): Promise<SidecarMessage> {
+  return apiClient<SidecarMessage>(`/chats/${chatId}/context`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
 /** One event of a chat stream, as the host's stream_message command sends it. */
 type StreamEvent = { type: "delta" | "done" | "error"; value: string };
 
