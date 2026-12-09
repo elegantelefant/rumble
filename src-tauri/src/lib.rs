@@ -830,8 +830,17 @@ struct DatabaseKey {
 }
 
 fn database_key(data_dir: &Path, key_dir: &Path) -> Result<DatabaseKey, String> {
+    database_key_with(data_dir, key_dir, || keyring_entry(DB_KEY_ENTRY))
+}
+
+/// `keychain_entry` is called only when nothing is sealed, so a broken keychain can't stop a
+/// start that doesn't need it.
+fn database_key_with(
+    data_dir: &Path,
+    key_dir: &Path,
+    keychain_entry: impl Fn() -> Result<keyring::Entry, String>,
+) -> Result<DatabaseKey, String> {
     let sealed_path = key_dir.join(SEALED_DB_KEY_FILE);
-    let entry = keyring_entry(DB_KEY_ENTRY)?;
     resolve_sealed_database_key(
         std::fs::read(&sealed_path),
         |sealed| {
@@ -839,7 +848,10 @@ fn database_key(data_dir: &Path, key_dir: &Path) -> Result<DatabaseKey, String> 
             log::info!("[keywrap] database key opened with {}", protection.label());
             Ok(key)
         },
-        || resolve_database_key(entry.get_password(), data_dir, |key| entry.set_password(key).map_err(|e| e.to_string())),
+        || {
+            let entry = keychain_entry()?;
+            resolve_database_key(entry.get_password(), data_dir, |key| entry.set_password(key).map_err(|e| e.to_string()))
+        },
         |key| seal_database_key(key, &sealed_path),
     )
 }
@@ -889,7 +901,7 @@ fn seal_database_key(key: &str, path: &Path) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    write_atomically(path, |mut file| std::io::Write::write_all(&mut file, &blob).map_err(|e| e.to_string()))?;
+    write_secret_atomically(path, |mut file| std::io::Write::write_all(&mut file, &blob).map_err(|e| e.to_string()))?;
     log::info!("[keywrap] database key sealed with {}", protection.label());
     Ok(())
 }
@@ -935,9 +947,9 @@ fn resolve_database_key(
         Err(keyring::Error::NoEntry) => {
             let mut bytes = Zeroizing::new([0u8; 32]);
             rand_core::OsRng.fill_bytes(bytes.as_mut());
-            let key = hex::encode(&bytes[..]);
+            let key = Zeroizing::new(hex::encode(&bytes[..]));
             store(&key)?;
-            Ok(key)
+            Ok(key.to_string())
         }
         Err(e) => {
             log::error!("[keychain] failed to read database key: {}", e);
@@ -1709,6 +1721,30 @@ fn write_atomically(
     dest: &Path,
     write: impl FnOnce(&std::fs::File) -> Result<(), String>,
 ) -> Result<(), String> {
+    write_atomically_with(dest, std::fs::OpenOptions::new(), write)
+}
+
+/// Readable by its owner only (0600) on Unix from the moment the temp file exists.
+#[cfg(unix)]
+const SECRET_FILE_MODE: u32 = 0o600;
+
+/// `write_atomically` for a file holding key material.
+fn write_secret_atomically(
+    dest: &Path,
+    write: impl FnOnce(&std::fs::File) -> Result<(), String>,
+) -> Result<(), String> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, SECRET_FILE_MODE);
+    write_atomically_with(dest, options, write)
+}
+
+fn write_atomically_with(
+    dest: &Path,
+    mut options: std::fs::OpenOptions,
+    write: impl FnOnce(&std::fs::File) -> Result<(), String>,
+) -> Result<(), String> {
     let dir = dest.parent().unwrap_or_else(|| Path::new("."));
     let temp_name = format!(
         ".{}.{}.tmp",
@@ -1719,7 +1755,10 @@ fn write_atomically(
     );
     let temp_path = dir.join(temp_name);
 
-    let file = std::fs::File::create(&temp_path)
+    let file = options
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
         .map_err(|e| format!("failed to create temp file: {}", e))?;
     let result = write(&file).and_then(|()| {
         file.sync_all()
@@ -3879,6 +3918,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, true));
+    }
+
+    #[test]
+    fn a_sealed_file_is_resolved_without_opening_the_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SEALED_DB_KEY_FILE), b"not a sealed key").unwrap();
+        let result = database_key_with(dir.path(), dir.path(), || panic!("opened the keychain"));
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_file_is_owner_only_from_creation() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(SEALED_DB_KEY_FILE);
+        let mut mode_while_writing = 0;
+        write_secret_atomically(&dest, |file| {
+            mode_while_writing = file.metadata().unwrap().permissions().mode() & 0o777;
+            Ok(())
+        })
+        .unwrap();
+        let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode_while_writing, mode), (0o600, 0o600));
     }
 
     #[test]

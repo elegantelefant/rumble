@@ -47,7 +47,7 @@ pub fn software_keys_allowed() -> bool {
 }
 
 /// Seals `secret` under a new hardware key, or under the software key when no hardware key
-/// can be made and `allow_software` is set.
+/// can be made and `allow_software` is set. The TPM's RSA-2048 OAEP (SHA-256) takes at most 190 bytes.
 pub fn seal(secret: &[u8], allow_software: bool) -> Result<(Protection, Vec<u8>), String> {
     let (protection, key_ref, ciphertext) = match hardware::seal(secret) {
         Ok(sealed) => sealed,
@@ -175,7 +175,8 @@ mod hardware {
         let attributes = key.attributes();
         let key_ref = attributes
             .find(CFString::new(TOKEN_OID).as_CFTypeRef())
-            .map(|value| unsafe { CFData::wrap_under_get_rule(*value as _) }.to_vec())
+            .and_then(|value| unsafe { CFType::wrap_under_get_rule(*value) }.downcast::<CFData>())
+            .map(|data| data.to_vec())
             .ok_or("Secure Enclave key has no wrapped form")?;
         let ciphertext = key
             .public_key()
@@ -216,7 +217,12 @@ mod hardware {
             )
         };
         if key.is_null() {
-            return Err(format!("Secure Enclave key restore: {}", unsafe { CFError::wrap_under_create_rule(error) }));
+            let reason = if error.is_null() {
+                "unknown error".to_string()
+            } else {
+                unsafe { CFError::wrap_under_create_rule(error) }.to_string()
+            };
+            return Err(format!("Secure Enclave key restore: {}", reason));
         }
         Ok(unsafe { SecKey::wrap_under_create_rule(key) })
     }
@@ -290,8 +296,10 @@ mod hardware {
         match made {
             Ok(ciphertext) => Ok((Protection::Tpm, name.into_bytes(), ciphertext)),
             Err(e) => {
-                // NCryptDeleteKey frees the handle as well.
-                unsafe { NCryptDeleteKey(std::mem::replace(&mut key.0, 0), 0) };
+                // A successful NCryptDeleteKey frees the handle too; otherwise Handle's drop frees it.
+                if unsafe { NCryptDeleteKey(key.0, NCRYPT_SILENT_FLAG) } == 0 {
+                    key.0 = 0;
+                }
                 Err(e)
             }
         }
@@ -322,7 +330,7 @@ mod hardware {
         let padding_ptr = &padding as *const _ as *const core::ffi::c_void;
         let flags = NCRYPT_PAD_OAEP_FLAG | NCRYPT_SILENT_FLAG;
         let mut size = 0u32;
-        let input_len = input.len() as u32;
+        let input_len = u32::try_from(input.len()).map_err(|_| "TPM input too long".to_string())?;
         check(
             unsafe { f(key.0, input.as_ptr(), input_len, padding_ptr, std::ptr::null_mut(), 0, &mut size, flags) },
             "crypt size",
