@@ -112,6 +112,12 @@ _RUN_CONTAINERS = {
 }
 _TEXT_TAGS = {qn("w:t"), qn("w:delText")}
 _BREAK_TAGS = {qn("w:br"), qn("w:cr")}
+# Run children that stand for one character, as python-docx's Run.text reads them.
+_CHAR_TAGS = {
+    qn("w:tab"): "\t",
+    qn("w:ptab"): "\t",
+    qn("w:noBreakHyphen"): "-",
+}
 _NOTE_PARTS = {"/word/footnotes.xml": "FOOTNOTE", "/word/endnotes.xml": "ENDNOTE"}
 
 
@@ -120,8 +126,8 @@ def _inline_text(element) -> str:
     for child in element:
         if child.tag in _TEXT_TAGS:
             out.append(child.text or "")
-        elif child.tag == qn("w:tab"):
-            out.append("\t")
+        elif child.tag in _CHAR_TAGS:
+            out.append(_CHAR_TAGS[child.tag])
         elif child.tag in _BREAK_TAGS:
             out.append("\n")
         elif child.tag in _REVISION_LABELS:

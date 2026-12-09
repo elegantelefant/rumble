@@ -213,6 +213,16 @@ def test_hyperlink_text_is_kept():
     assert extract_docx(_ooxml_docx(body)) == "See Schedule 1"
 
 
+def test_non_breaking_hyphen_is_kept_as_a_hyphen():
+    body = "<w:p><w:r><w:t>12</w:t><w:noBreakHyphen/><w:t>3</w:t></w:r></w:p>"
+    assert extract_docx(_ooxml_docx(body)) == "12-3"
+
+
+def test_positional_tab_is_kept_as_a_tab():
+    body = '<w:p><w:r><w:t>A</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>B</w:t></w:r></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "A\tB"
+
+
 def test_tracked_changes_in_a_table_cell_are_marked():
     def build(doc):
         doc.add_table(rows=1, cols=1)
