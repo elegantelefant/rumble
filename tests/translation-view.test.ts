@@ -58,6 +58,13 @@ describe("TranslationView", () => {
     expect(wrapper.text()).not.toContain("FR → EN")
   })
 
+  it("labels each history row with the target language alone, never a source language", () => {
+    const wrapper = mountTranslation()
+    const labels = wrapper.findAll("li button > div > span:first-child").map(span => span.text())
+    expect(labels.length).toBeGreaterThan(0)
+    expect(labels.every(label => /^→ [A-Z]{2}$/.test(label))).toBe(true)
+  })
+
   it("populates editor from initial job", () => {
     const wrapper = mountTranslation()
     // The initial job's input text should appear in the source textarea
