@@ -1273,6 +1273,7 @@ version = "0.1.12"
 dependencies = [
  "age",
  "chrono",
+ "core-foundation 0.10.1",
  "dirs",
  "docx-rs",
  "ed25519-dalek",
@@ -1283,6 +1284,8 @@ dependencies = [
  "rand_core 0.6.4",
  "reqwest 0.12.23",
  "rustls",
+ "security-framework 3.7.0",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1297,7 +1300,9 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]
