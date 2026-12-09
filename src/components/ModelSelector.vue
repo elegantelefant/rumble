@@ -4,6 +4,7 @@
 import { computed, onMounted, useId, watch } from "vue";
 import { RefreshCw } from "lucide-vue-next";
 import { useModelFocusRefresh, useModels, type ModelOption } from "../composables/models";
+import BreathMark from "./BreathMark.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -115,9 +116,10 @@ async function handleRefresh() {
       class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--primary-600)] shadow-sm transition hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-50"
       @click="handleRefresh"
     >
+      <BreathMark v-if="isLoading" />
       <RefreshCw
+        v-else
         class="h-4 w-4"
-        :class="{ 'animate-spin': isLoading }"
         aria-hidden="true"
       />
     </button>

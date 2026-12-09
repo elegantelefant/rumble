@@ -9,6 +9,7 @@ import { useModels } from "../composables/models";
 import ModelDriftBanner from "../components/ModelDriftBanner.vue";
 import ModelSelector from "../components/ModelSelector.vue";
 import { generateId } from "../utils/ids";
+import BreathMark from "../components/BreathMark.vue";
 
 type TranslationJob = {
   id: string;
@@ -353,7 +354,7 @@ const dashboardNotes = computed(() => [
 
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <button class="btn-primary md:w-auto" type="button" @click="runTranslation" :disabled="isTranslating">
-            <span v-if="isTranslating" class="flex items-center gap-2"><span class="spinner"></span>Translating...</span>
+            <span v-if="isTranslating" class="flex items-center gap-2"><BreathMark />Translating...</span>
             <span v-else>Translate</span>
           </button>
           <div class="rounded-md border border-[var(--info)] bg-[var(--card)] px-3 py-2 text-xs text-[var(--info)]">

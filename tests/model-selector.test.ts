@@ -127,7 +127,7 @@ describe("ModelSelector", () => {
     expect(listModels).toHaveBeenCalledTimes(1);
   });
 
-  it("disables refresh button and spins icon while loading", () => {
+  it("disables refresh button and renders BreathMark while loading", () => {
     const wrapper = mount(ModelSelector, {
       props: {
         modelValue: "qwen3:8b",
@@ -138,6 +138,7 @@ describe("ModelSelector", () => {
 
     const button = wrapper.get('[data-testid="model-selector-refresh"]');
     expect((button.element as HTMLButtonElement).disabled).toBe(true);
-    expect(button.find("svg").classes()).toContain("animate-spin");
+    expect(button.find('[data-test="breath-mark"]').exists()).toBe(true);
+    expect(button.find("svg").exists()).toBe(false);
   });
 });

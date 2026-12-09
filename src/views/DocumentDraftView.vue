@@ -8,6 +8,7 @@ import type { JobResultResponse } from "../api/models/jobResultResponse";
 import type { DraftField } from "../api/models/draftField";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
+import BreathMark from "../components/BreathMark.vue";
 
 const toasts = useToast();
 
@@ -380,7 +381,7 @@ async function openExportedDocx() {
         <div class="flex flex-wrap gap-3 pt-2">
           <button class="btn-primary" :disabled="isGenerating" @click="generateDraft">
             <span v-if="!isGenerating">Generate Draft</span>
-            <span v-else class="flex items-center gap-2"><span class="spinner"></span>Preparing…</span>
+            <span v-else class="flex items-center gap-2"><BreathMark />Preparing…</span>
           </button>
           <button class="btn-secondary" @click="exportDraft()">Export to Word</button>
           <button
