@@ -197,8 +197,7 @@ onMounted(async () => {
   for (const provider of providerOptions) {
     if (!provider.requiresKey) continue;
     try {
-      const key = await invoke<string | null>("get_api_key", { provider: provider.id });
-      if (key) {
+      if (await invoke<boolean>("has_api_key", { provider: provider.id })) {
         stored.push({
           id: generateId(),
           provider: provider.id,
@@ -274,7 +273,7 @@ async function addSecret() {
       failure = String(error);
       // The host can save the key and then fail to restart the local service;
       // the keychain, not the error, says whether the key is there.
-      if ((await storedKey(newSecret.provider)) !== newSecret.key) {
+      if ((await hasStoredKey(newSecret.provider)) !== true) {
         toast.addToast(`Failed to store API key: ${failure}`, "error");
         return;
       }
@@ -300,10 +299,10 @@ async function addSecret() {
   }
 }
 
-/** The keychain's key for a provider; undefined when it can't be read. */
-async function storedKey(provider: string): Promise<string | null | undefined> {
+/** Whether the keychain holds a key for a provider; undefined when it can't be read. */
+async function hasStoredKey(provider: string): Promise<boolean | undefined> {
   try {
-    return await invoke<string | null>("get_api_key", { provider });
+    return await invoke<boolean>("has_api_key", { provider });
   } catch {
     return undefined;
   }
@@ -316,7 +315,7 @@ async function removeSecret(id: string) {
       await invoke("delete_api_key", { provider: secret.provider });
     } catch (e) {
       // Removed but the local service didn't restart: the keychain says so.
-      if ((await storedKey(secret.provider)) === null) {
+      if ((await hasStoredKey(secret.provider)) === false) {
         toast.addToast(String(e), "error");
       } else {
         console.error("Failed to delete keychain entry:", e);
