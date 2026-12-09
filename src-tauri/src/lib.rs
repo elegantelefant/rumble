@@ -19,7 +19,9 @@ use docx_rs::{Docx, Paragraph, Run};
 use percent_encoding::percent_decode_str;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
+mod keywrap;
 #[cfg_attr(not(test), allow(dead_code))]
 mod sync_crypto;
 
@@ -816,11 +818,105 @@ fn keyring_entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE_NAME, key).map_err(|e| e.to_string())
 }
 
-fn database_key(data_dir: &Path) -> Result<String, String> {
-    let entry = keyring_entry("db_key")?;
-    resolve_database_key(entry.get_password(), data_dir, |key| {
-        entry.set_password(key).map_err(|e| e.to_string())
-    })
+const DB_KEY_ENTRY: &str = "db_key";
+/// The database key sealed to this device (keywrap), kept in the non-roaming local data dir
+/// beside settings.json, so it neither roams nor moves with a data dir migration.
+const SEALED_DB_KEY_FILE: &str = "db_key.sealed";
+
+struct DatabaseKey {
+    key: Zeroizing<String>,
+    /// Held sealed, so a keychain copy can be retired once the sidecar has opened rumble.db with it.
+    sealed: bool,
+}
+
+fn database_key(data_dir: &Path, key_dir: &Path) -> Result<DatabaseKey, String> {
+    let sealed_path = key_dir.join(SEALED_DB_KEY_FILE);
+    let entry = keyring_entry(DB_KEY_ENTRY)?;
+    resolve_sealed_database_key(
+        std::fs::read(&sealed_path),
+        |sealed| {
+            let (protection, key) = keywrap::open(sealed)?;
+            log::info!("[keywrap] database key opened with {}", protection.label());
+            Ok(key)
+        },
+        || resolve_database_key(entry.get_password(), data_dir, |key| entry.set_password(key).map_err(|e| e.to_string())),
+        |key| seal_database_key(key, &sealed_path),
+    )
+}
+
+/// The sealed key when there is one: if it won't open, that is an error, never a reason to
+/// fall back to the keychain or mint a key. Without one, the keychain key (minted only where
+/// resolve_database_key allows) is used, and sealed if this device can.
+fn resolve_sealed_database_key(
+    sealed: std::io::Result<Vec<u8>>,
+    open: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, String>,
+    keychain: impl FnOnce() -> Result<String, String>,
+    seal: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<DatabaseKey, String> {
+    match sealed {
+        Ok(blob) => {
+            let unreadable = |e: String| {
+                log::error!("[keywrap] failed to open the sealed database key: {}", e);
+                DB_KEY_UNREADABLE_MESSAGE.to_string()
+            };
+            let bytes = open(&blob).map_err(unreadable)?;
+            let key = std::str::from_utf8(&bytes)
+                .ok()
+                .filter(|key| is_database_key(key))
+                .ok_or_else(|| unreadable("not a database key".into()))?;
+            Ok(DatabaseKey { key: Zeroizing::new(key.to_string()), sealed: true })
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let key = Zeroizing::new(keychain()?);
+            let sealed = seal(&key)
+                .inspect_err(|e| log::warn!("[keywrap] database key stays in the keychain: {}", e))
+                .is_ok();
+            Ok(DatabaseKey { key, sealed })
+        }
+        Err(e) => {
+            log::error!("[keywrap] failed to read the sealed database key: {}", e);
+            Err(DB_KEY_UNREADABLE_MESSAGE.into())
+        }
+    }
+}
+
+/// Seals `key` to this device, and writes it only once the sealed copy opens to `key` again.
+fn seal_database_key(key: &str, path: &Path) -> Result<(), String> {
+    let (protection, blob) = keywrap::seal(key.as_bytes(), keywrap::software_keys_allowed())?;
+    if keywrap::open(&blob)?.1.as_slice() != key.as_bytes() {
+        return Err("the sealed database key opened to a different key".into());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    write_atomically(path, |mut file| std::io::Write::write_all(&mut file, &blob).map_err(|e| e.to_string()))?;
+    log::info!("[keywrap] database key sealed with {}", protection.label());
+    Ok(())
+}
+
+/// Whether the keychain still holds `in_use`, a key now held sealed. A different key is never retired.
+fn keychain_copy_is_retirable(stored: keyring::Result<String>, in_use: &str) -> bool {
+    matches!(stored.map(Zeroizing::new), Ok(stored) if stored.as_str() == in_use)
+}
+
+/// Deletes the roaming keychain copy of the sealed database key. Called only once the sidecar,
+/// which opens rumble.db at startup, has answered with that key.
+fn retire_keychain_database_key(in_use: &str) {
+    let retired = keyring_entry(DB_KEY_ENTRY).and_then(|entry| {
+        if !keychain_copy_is_retirable(entry.get_password(), in_use) {
+            return Ok(false);
+        }
+        entry.delete_credential().map(|()| true).map_err(|e| e.to_string())
+    });
+    match retired {
+        Ok(true) => log::info!("[keywrap] keychain copy of the database key retired"),
+        Ok(false) => {}
+        Err(e) => log::warn!("[keywrap] keychain copy of the database key kept: {}", e),
+    }
+}
+
+fn is_database_key(key: &str) -> bool {
+    key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The database key from the keychain lookup `stored`, minting and `store`-ing one
@@ -833,13 +929,13 @@ fn resolve_database_key(
     store: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<String, String> {
     match stored {
-        Ok(key) if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(key),
+        Ok(key) if is_database_key(&key) => Ok(key),
         Ok(_) => Err("Invalid database key in system keychain".into()),
         Err(keyring::Error::NoEntry) if holds_encrypted_database(data_dir) => Err(DB_KEY_MISSING_MESSAGE.into()),
         Err(keyring::Error::NoEntry) => {
-            let mut bytes = [0u8; 32];
-            rand_core::OsRng.fill_bytes(&mut bytes);
-            let key = hex::encode(bytes);
+            let mut bytes = Zeroizing::new([0u8; 32]);
+            rand_core::OsRng.fill_bytes(bytes.as_mut());
+            let key = hex::encode(&bytes[..]);
             store(&key)?;
             Ok(key)
         }
@@ -1145,7 +1241,8 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&data_dir)
         .map_err(|e| format!("failed to create app data dir: {}", e))?;
 
-    let db_key = database_key(&data_dir)?;
+    let (_, key_dir) = data_dirs(app)?;
+    let db_key = database_key(&data_dir, &key_dir)?;
     let sidecar_cmd = sidecar_command(app)?
         .args([
             "--port",
@@ -1158,7 +1255,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         // defeat the point of the secret. `--secret` stays available for
         // manual dev runs.
         .env("RUMBLE_SIDECAR_SECRET", &state.secret)
-        .env("RUMBLE_DB_KEY", &db_key)
+        .env("RUMBLE_DB_KEY", db_key.key.as_str())
         // Only the real spawn path sets this. `pnpm dev:sidecar` and pytest never
         // do, so a closed/redirected stdin there can't be mistaken for the host
         // dying.
@@ -1203,6 +1300,9 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                                         if st.set_port_if_current(generation, Some(p)) {
                                             log::info!("[sidecar] ready on port {}", p);
                                         }
+                                        if db_key.sealed {
+                                            retire_keychain_database_key(&db_key.key);
+                                        }
                                         port_confirmed = true;
                                     }
                                     Err(e) => {
@@ -1218,7 +1318,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                     }
                 }
                 CommandEvent::Stderr(line_bytes) => {
-                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key);
+                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key.key);
                 }
                 CommandEvent::Terminated(payload) => {
                     log::info!(
@@ -3658,6 +3758,143 @@ mod tests {
             |_| panic!("stored a key"),
         );
         assert_eq!(result, Err(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    // --- resolve_sealed_database_key ---
+
+    const OTHER_KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    fn not_found() -> std::io::Result<Vec<u8>> {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+
+    fn opens_to(key: &str) -> impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, String> + '_ {
+        move |_| Ok(Zeroizing::new(key.as_bytes().to_vec()))
+    }
+
+    #[test]
+    fn a_sealed_key_is_used_without_touching_the_keychain() {
+        let key = resolve_sealed_database_key(
+            Ok(b"sealed".to_vec()),
+            opens_to(STORED_KEY),
+            || panic!("read the keychain"),
+            |_| panic!("sealed again"),
+        )
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, true));
+    }
+
+    #[test]
+    fn a_sealed_key_that_will_not_open_never_falls_back_to_the_keychain() {
+        let result = resolve_sealed_database_key(
+            Ok(b"sealed".to_vec()),
+            |_| Err("Secure Enclave open: interrupted".into()),
+            || panic!("fell back to the keychain"),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn a_sealed_file_that_cannot_be_read_never_falls_back_to_the_keychain() {
+        let result = resolve_sealed_database_key(
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            |_| panic!("opened"),
+            || panic!("fell back to the keychain"),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn a_sealed_key_that_opens_to_something_else_is_refused() {
+        let result = resolve_sealed_database_key(
+            Ok(b"sealed".to_vec()),
+            opens_to("not a database key"),
+            || panic!("fell back to the keychain"),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn the_keychain_key_is_sealed_exactly_as_it_is() {
+        let mut sealed = Vec::new();
+        let key = resolve_sealed_database_key(not_found(), |_| panic!("opened"), || Ok(STORED_KEY.to_string()), |key| {
+            sealed.push(key.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed, sealed), (STORED_KEY, true, vec![STORED_KEY.to_string()]));
+    }
+
+    #[test]
+    fn a_failed_seal_keeps_the_keychain_key_in_use_and_unretired() {
+        let key = resolve_sealed_database_key(
+            not_found(),
+            |_| panic!("opened"),
+            || Ok(STORED_KEY.to_string()),
+            |_| Err("no hardware key, and software keys are not enabled".into()),
+        )
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, false));
+    }
+
+    #[test]
+    fn a_keychain_refusal_seals_nothing() {
+        let result = resolve_sealed_database_key(
+            not_found(),
+            |_| panic!("opened"),
+            || Err(DB_KEY_MISSING_MESSAGE.into()),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_MISSING_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn a_missing_key_over_an_encrypted_database_is_never_minted_or_sealed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(DB_MAIN_FILE), [0x5a; 4096]).unwrap();
+        let result = resolve_sealed_database_key(
+            not_found(),
+            |_| panic!("opened"),
+            || resolve_database_key(Err(keyring::Error::NoEntry), dir.path(), |_| panic!("stored a key")),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_MISSING_MESSAGE.to_string()));
+    }
+
+    /// Every Apple Silicon Mac has a Secure Enclave.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn a_database_key_sealed_by_the_secure_enclave_reopens_on_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys").join(SEALED_DB_KEY_FILE);
+        seal_database_key(STORED_KEY, &path).unwrap();
+        let key = resolve_sealed_database_key(
+            std::fs::read(&path),
+            |sealed| keywrap::open(sealed).map(|(_, key)| key),
+            || panic!("read the keychain"),
+            |_| panic!("sealed again"),
+        )
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, true));
+    }
+
+    #[test]
+    fn the_keychain_copy_is_retired_only_when_it_is_the_key_in_use() {
+        assert!(keychain_copy_is_retirable(Ok(STORED_KEY.to_string()), STORED_KEY));
+        assert!(!keychain_copy_is_retirable(Ok(OTHER_KEY.to_string()), STORED_KEY));
+        assert!(!keychain_copy_is_retirable(Err(keyring::Error::NoEntry), STORED_KEY));
+    }
+
+    #[test]
+    fn the_sealed_key_lives_beside_settings_in_the_local_data_dir_not_with_the_database() {
+        assert!(!DB_FILES.contains(&SEALED_DB_KEY_FILE));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SEALED_DB_KEY_FILE), b"sealed").unwrap();
+        delete_local_data_files(dir.path()).unwrap();
+        assert!(dir.path().join(SEALED_DB_KEY_FILE).exists(), "deleting local data removed the sealed key");
     }
 
     #[tokio::test]

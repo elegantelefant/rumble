@@ -101,21 +101,55 @@ is "offline after setup", not "offline".
   `~/.local/share/legal.elefant.rumble/` on Linux. It holds the preferences saved from Settings:
   templates folder path and the local Ollama host/port/model. Plain JSON, never provider keys.
   (`src-tauri/src/lib.rs` `load_settings`/`save_settings`.)
-- **OS keychain** — service `elefant-rumble`: the database `db_key`, premium `auth_token` and any `byok_<provider>`
-  keys saved in Settings (`src-tauri/src/lib.rs`, keychain helpers).
+- **Sealed database key** — `db_key.sealed` beside `settings.json` in the same local directory: the
+  database key sealed to this device (see [Device key sealing](#device-key-sealing)). Not a
+  database file, so Delete all local data and the roaming-directory migration leave it in place.
+- **OS keychain** — service `elefant-rumble`: the database `db_key` until it is sealed, premium
+  `auth_token`, any `byok_<provider>` keys saved in Settings, and `software_wrap_key` only if the
+  software key is opted in (`src-tauri/src/lib.rs`, keychain helpers; `src-tauri/src/keywrap.rs`).
 - **Ollama's models** — Ollama's own store (`~/.ollama/models`), managed by Ollama, not rumble.
 
 ## Encryption at rest
 
-Your chats and documents are encrypted on your computer; the key lives in your keychain.
+Your chats and documents are encrypted on your computer; the key is sealed to this device's
+Secure Enclave or TPM where it has one, and otherwise stays in your keychain.
 
 The local `rumble.db` and its WAL pages use SQLCipher through `sqlcipher3` under aiosqlite.
 On first sidecar spawn, the Rust host generates 32 random bytes (hex encoded) and stores them as
-`db_key` under the `elefant-rumble` OS keychain service. Each spawn reads that entry and passes it
-only in the sidecar's `RUMBLE_DB_KEY` environment, never argv or webview JavaScript. Keychain
-errors, malformed keys and missing sidecar keys stop initialization; there is no plaintext fallback.
-Do not remove `db_key` while keeping a database you need: a replacement key cannot unlock it.
-Deleting local data retains the keychain entry, and encrypted backups need that same key to restore.
+`db_key` under the `elefant-rumble` OS keychain service, then seals that key to the device as
+`db_key.sealed`. Each spawn opens the sealed key (or, where nothing is sealed, reads the keychain
+entry) and passes it only in the sidecar's `RUMBLE_DB_KEY` environment, never argv or webview
+JavaScript. Keychain errors, a sealed key that won't open, malformed keys and missing sidecar keys
+stop initialization; there is no plaintext fallback, and a key is never minted over an existing
+encrypted database. Do not remove `db_key.sealed` or `db_key` while keeping a database you need: a
+replacement key cannot unlock it. Deleting local data retains the sealed key and any keychain copy, and encrypted backups need that
+same key to restore.
+
+### Device key sealing
+
+`src-tauri/src/keywrap.rs` seals a secret under a key that cannot leave this device:
+
+- **macOS** — a P-256 key generated in the Secure Enclave with
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and private-key-usage-only access control,
+  encrypting with ECIES (X9.63 SHA-256, AES-GCM). The key is never added to a keychain, so it
+  cannot sync through iCloud Keychain; its Secure Enclave-wrapped form is stored in the sealed
+  file, and only this Mac's Secure Enclave can use it.
+- **Windows** — a non-exportable 2048-bit RSA key persisted in the TPM through the Microsoft
+  Platform Crypto Provider (`MS_PLATFORM_CRYPTO_PROVIDER`), encrypting with RSA-OAEP (SHA-256).
+- **Software key (not hardware-protected)** — off by default. On a machine with no Secure Enclave
+  or TPM it is used only when Rumble is started with `RUMBLE_ALLOW_SOFTWARE_KEYS=1`: an age X25519
+  key held in the OS keychain as `software_wrap_key`. It is only as strong as the keychain, and the
+  log names it whenever it seals or opens a key.
+
+A sealed file records which of these sealed it and is opened only that way: a Secure Enclave or
+TPM error stops startup and never falls back to the software key or the keychain.
+
+**Migrating an existing key.** Where `db_key.sealed` doesn't exist yet, the keychain key is sealed,
+and the sealed file is written only once it opens back to that same key. The keychain copy is
+deleted only after the sidecar, which opens `rumble.db` at startup, has answered with the sealed
+key, and only if the keychain still holds that same key. A machine with no Secure Enclave or TPM
+and no opt-in keeps using the keychain entry as before. A downgrade to a build from before sealing
+finds no keychain key and refuses to open the database rather than minting a new key.
 
 On first open of an older plaintext database, `sqlcipher_export` copies every table to an encrypted
 sibling file, preserving the schema version. The original is retained until export and a keyed read

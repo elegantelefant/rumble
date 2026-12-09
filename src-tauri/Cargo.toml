@@ -48,6 +48,16 @@ ed25519-dalek = { version = "2.2", features = ["rand_core"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
 hex = "0.4"
+zeroize = "1"
+
+# Device key sealing (#224): the Secure Enclave on macOS, the TPM Platform Crypto Provider on Windows.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+security-framework-sys = "2"
+core-foundation = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 tempfile = "3"
