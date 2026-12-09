@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.206"
+    "version": "0.371.207"
   },
   "paths": {
     "/health": {
@@ -36834,6 +36834,142 @@
         "title": "ChannelWorkspaceTokenResponse",
         "description": "The OAuth bot token stored for ONE workspace, handed back to the channel\nbot so it can act in that workspace (#1812 P4b). Only the bot service\nprincipal, carrying a signed workspace header, ever sees this."
       },
+      "ChatAttachedFile": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+            "format": "ulid",
+            "title": "Id",
+            "description": "ULID (26-char Crockford base-32)."
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "description": "Original name of the uploaded file."
+          },
+          "translationOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translationof",
+            "description": "Original file ID when this file is a translation; null for ordinary uploads."
+          },
+          "contentType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contenttype",
+            "description": "MIME type given when the upload was requested; null if none was given."
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes",
+            "description": "File size in bytes, recorded when the upload is confirmed; null until then or if unknown."
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "Upload state: `pending` until confirmed, `ready` once usable, or `failed`."
+          },
+          "failureReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failurereason",
+            "description": "Stable reason for a failed ingest, when available to explain the upload outcome."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat",
+            "description": "When the upload was requested, as an ISO 8601 timestamp."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat",
+            "description": "When this file record last changed, as an ISO 8601 timestamp."
+          },
+          "indexedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexedat",
+            "description": "When this file was processed into a document. Null until the file is processed."
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Position of this file in its version history, starting at 1; uploading a file with the same name adds the next version.",
+            "default": 1
+          },
+          "versionGroupId": {
+            "type": "string",
+            "title": "Versiongroupid",
+            "description": "Groups this row with every version of 'the same upload'. A file with no prior version is its own 1-row group (== id).",
+            "default": ""
+          },
+          "messageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Messageid",
+            "description": "User message ID this file was attached to, when matched against the chat transcript; null when attached before any user message."
+          },
+          "attachedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Attachedat",
+            "description": "When this file was attached to the chat, as an ISO 8601 timestamp."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "status",
+          "createdAt",
+          "updatedAt",
+          "attachedAt"
+        ],
+        "title": "ChatAttachedFile",
+        "description": "Latest ready version of a readable non-intake file attached to a chat."
+      },
       "ChatCreateRequest": {
         "properties": {
           "claimCheck": {
@@ -37037,6 +37173,14 @@
             "type": "integer",
             "title": "Attacheddocumentcount",
             "default": 0
+          },
+          "attachedFiles": {
+            "items": {
+              "$ref": "#/components/schemas/ChatAttachedFile"
+            },
+            "type": "array",
+            "title": "Attachedfiles",
+            "description": "Latest ready version of each readable non-intake file attached to this chat. Empty during support impersonation or when the chat belongs to another organisation."
           }
         },
         "additionalProperties": false,
