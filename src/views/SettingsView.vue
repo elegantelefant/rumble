@@ -69,7 +69,6 @@ async function openLogsFolder() {
 const tabs = [
   { id: "providers", label: "Providers & API keys" },
   { id: "storage", label: "Templates & workspace storage" },
-  { id: "appearance", label: "Appearance" },
 ];
 
 const activeTab = ref("providers");
@@ -255,12 +254,6 @@ async function pickTemplatesFolder() {
   }
 }
 
-const appearanceSettings = reactive({
-  navigationSidebar: "left",
-  contextSidebar: "right",
-  showChatSidebarByDefault: true,
-});
-
 const isSaving = ref(false);
 // Save stays disabled until saved settings have loaded (or failed to), so an
 // edit or a save can't race the load and write defaults over the saved file.
@@ -367,7 +360,6 @@ onMounted(async () => {
   try {
     const saved = await invoke<SavedSettings | null>("load_settings");
     if (isRecord(saved)) {
-      mergeSaved(appearanceSettings, saved.appearance);
       mergeSaved(workspaceStorage, saved.workspace);
       mergeSaved(localConfig, saved.localConfig);
     }
@@ -384,7 +376,6 @@ async function saveSettings() {
   try {
     const aside = await invoke<string | null>("save_settings", {
       settings: {
-        appearance: { ...appearanceSettings },
         workspace: { ...workspaceStorage },
         localConfig: { ...localConfig },
       },
@@ -427,7 +418,7 @@ const selectedProviderDetails = computed(() =>
     <header>
       <h1 class="h1">Settings</h1>
       <p class="body-muted">
-        Manage provider credentials, local storage, and appearance. API keys are stored in your system keychain.
+        Manage provider credentials and local storage. API keys are stored in your system keychain.
       </p>
     </header>
 
@@ -614,38 +605,6 @@ const selectedProviderDetails = computed(() =>
             Delete all local data
           </button>
         </div>
-      </section>
-
-      <section v-else class="space-y-5">
-        <div>
-          <h2 class="text-base font-semibold text-[var(--primary-800)]">Layout preferences</h2>
-          <p class="text-xs text-[var(--primary-500)]">
-            Rumble uses a navigation sidebar and a contextual chat/history sidebar. Configure their positions independently.
-          </p>
-        </div>
-        <div class="grid gap-4 md:grid-cols-2">
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Navigation sidebar
-            <select v-model="appearanceSettings.navigationSidebar" class="input mt-1">
-              <option value="left">Left</option>
-              <option value="right">Right</option>
-            </select>
-          </label>
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Chat/history sidebar
-            <select v-model="appearanceSettings.contextSidebar" class="input mt-1">
-              <option value="left">Left</option>
-              <option value="right">Right</option>
-            </select>
-          </label>
-          <label class="flex items-center gap-2 text-sm font-medium text-[var(--primary-700)]">
-            <input type="checkbox" v-model="appearanceSettings.showChatSidebarByDefault" />
-            Show chat history sidebar on entry
-          </label>
-        </div>
-        <p class="text-xs text-[var(--primary-500)]">
-          When both sidebars use the same side, Rumble collapses the contextual pane until a chat is active.
-        </p>
       </section>
 
       <div class="flex items-center justify-between gap-3">

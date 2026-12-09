@@ -56,3 +56,23 @@ describe("router readiness guard", () => {
     expect(navigationError.value).toBeNull()
   })
 })
+
+describe("removed dead routes", () => {
+  it("does not register /evidence or /login routes", () => {
+    const paths = router.getRoutes().map((r) => r.path)
+    expect(paths).not.toContain("/login")
+    expect(paths).not.toContain("/evidence")
+  })
+
+  it("redirects /evidence to /review", async () => {
+    setupVerified.value = true
+    await router.push("/evidence")
+    expect(router.currentRoute.value.path).toBe("/review")
+  })
+
+  it("redirects /login to /review", async () => {
+    setupVerified.value = true
+    await router.push("/login")
+    expect(router.currentRoute.value.path).toBe("/review")
+  })
+})

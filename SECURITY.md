@@ -49,22 +49,11 @@ is "offline after setup", not "offline".
 
 - **SQLite database** — `rumble.db`, with its `-wal`/`-shm` files, in the Tauri *local* app data
   directory for identifier `legal.elefant.rumble`: `~/Library/Application Support/legal.elefant.rumble/`
-  on macOS, `%APPDATA%\legal.elefant.rumble\` on Windows, `~/.local/share/legal.elefant.rumble/`
-  on Linux. It holds chats, messages and jobs; a job row stores its full request and result,
-  which includes document text. (`src-tauri/src/lib.rs` `spawn_sidecar`,
-  `src-tauri/sidecar/services/db.py`.) Settings shows a hardcoded path that isn't this one ([#22]).
-- **Settings** — `settings.json` in the Tauri app *local* data directory:
-  `~/Library/Application Support/legal.elefant.rumble/` on macOS,
-  `%LOCALAPPDATA%\legal.elefant.rumble\` on Windows (not the roaming profile),
-  `~/.local/share/legal.elefant.rumble/` on Linux. It holds the preferences saved from Settings:
-  appearance, workspace and templates paths, briefcase and attached-resource names, sync options
-  and the local Ollama host/port/model. Plain JSON, never provider keys. (`src-tauri/src/lib.rs`
-  `load_settings`/`save_settings`.)
   on macOS, `%LOCALAPPDATA%\legal.elefant.rumble\` on Windows, `~/.local/share/legal.elefant.rumble/`
   (or `$XDG_DATA_HOME/legal.elefant.rumble/`) on Linux. It holds chats, messages and jobs; a job row
   stores its full request and result, which includes document text. (`src-tauri/src/lib.rs`
   `sidecar_data_dir`, `src-tauri/sidecar/services/db.py`; paths per `app_local_data_dir` → the `dirs`
-  crate's `data_local_dir`.) Settings shows a hardcoded path that isn't this one ([#22]).
+  crate's `data_local_dir`.)
   - **Windows roaming.** Earlier builds used `%APPDATA%\legal.elefant.rumble\` (Roaming), which
     roaming profiles and folder redirection copy to domain servers. On startup rumble copies the
     database from there into `%LOCALAPPDATA%` if the old one exists and the new one doesn't, and only
@@ -106,6 +95,12 @@ is "offline after setup", not "offline".
   - **Uninstalling** is not relied on to remove this directory or the keychain entries: moving the
     app to the Trash on macOS leaves both, and what the Windows and Linux installers remove has not
     been verified. Delete the directory, and the `elefant-rumble` keychain items, by hand.
+- **Settings** — `settings.json` in the Tauri app *local* data directory:
+  `~/Library/Application Support/legal.elefant.rumble/` on macOS,
+  `%LOCALAPPDATA%\legal.elefant.rumble\` on Windows (not the roaming profile),
+  `~/.local/share/legal.elefant.rumble/` on Linux. It holds the preferences saved from Settings:
+  templates folder path and the local Ollama host/port/model. Plain JSON, never provider keys.
+  (`src-tauri/src/lib.rs` `load_settings`/`save_settings`.)
 - **OS keychain** — service `elefant-rumble`: the database `db_key`, premium `auth_token` and any `byok_<provider>`
   keys saved in Settings (`src-tauri/src/lib.rs`, keychain helpers).
 - **Ollama's models** — Ollama's own store (`~/.ollama/models`), managed by Ollama, not rumble.
@@ -140,18 +135,8 @@ runs must supply their own `RUMBLE_DB_KEY` in the process environment, even with
 
 ## Known issues
 
-- **Secret handed to webview JavaScript** — chat streaming fetches the sidecar directly from the
-  webview and obtains the shared secret via the `sidecar_secret` command, so any script in the
-  webview can read it ([#55]). The CSP's `script-src 'self'` limits which scripts that could be.
 - **Data retention** — only jobs expire; chats have no retention and no per-chat delete in the UI,
   and the 30-day job retention has no Settings control yet ([#57]).
-- **Health check without the secret** — the host's `sidecar_status` calls `/health` without the
-  secret header, so a packaged build always reports health "unreachable". Cosmetic today; a false
-  signal while debugging ([#69]).
-- **Mode is not enforced where egress happens** — see [NETWORK.md](NETWORK.md) ([#41], [#52], [#53]).
-- **Data retention** — jobs, and the document text inside them, are never deleted; there is no
-  "delete all local data"; on Windows the data directory is in the roaming profile, which can sync
-  client documents to domain servers ([#57]).
 - **Mode switches restart the sidecar** — the sidecar reads its mode only at spawn, so a switch in
   Settings respawns it; requests fail with "sidecar not running" for the seconds that takes. The
   replaced sidecar gets at most `GRACEFUL_SHUTDOWN_TIMEOUT_S` (3 s, `src-tauri/sidecar/main.py`)
@@ -159,8 +144,6 @@ runs must supply their own `RUMBLE_DB_KEY` in the process environment, even with
   switch is lost (it ends "cancelled during shutdown" and must be rerun). The mode is not
   persisted: every launch starts in local mode. Routing and egress per mode: see
   [NETWORK.md](NETWORK.md) ([#41], [#52], [#53]).
-- **Unconditional privacy copy** — some screens and the README say data never leaves the device
-  regardless of mode ([#56]).
 
 ## Build and update integrity
 
@@ -185,11 +168,8 @@ process environment.
 Please don't report security vulnerabilities in public GitHub issues.
 Report them privately to dpo@elefant.legal.
 
-[#19]: https://github.com/elegantelefant/rumble/issues/19
-[#22]: https://github.com/elegantelefant/rumble/issues/22
 [#41]: https://github.com/elegantelefant/rumble/issues/41
 [#52]: https://github.com/elegantelefant/rumble/issues/52
 [#53]: https://github.com/elegantelefant/rumble/issues/53
 [#55]: https://github.com/elegantelefant/rumble/issues/55
-[#56]: https://github.com/elegantelefant/rumble/issues/56
 [#57]: https://github.com/elegantelefant/rumble/issues/57

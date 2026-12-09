@@ -25,10 +25,12 @@ test("draft validation inline errors", async ({ page }) => {
   await page.screenshot({ path: "screenshots/draft-validation.png", fullPage: true });
 });
 
-test("settings appearance tab", async ({ page }) => {
+test("settings storage tab", async ({ page }) => {
   await gotoRoute(page, "/settings");
-  await page.getByRole("button", { name: "Appearance" }).click();
-  await page.screenshot({ path: "screenshots/settings-appearance.png", fullPage: true });
+  await expect(page.getByRole("button", { name: "Appearance" })).not.toBeVisible();
+  await page.getByRole("button", { name: "Templates & workspace storage" }).click();
+  await expect(page.getByText("Template library")).toBeVisible();
+  await page.screenshot({ path: "screenshots/settings-storage.png", fullPage: true });
 });
 
 test("review empty state when no session selected", async ({ page }) => {

@@ -150,7 +150,7 @@ test.describe("3. Toast Notifications", () => {
   test("3h. translation generates success toast", async ({ page }) => {
     await installResearchHost(page);
     await gotoRoute(page, "/translation");
-    await expect(page.getByLabel("Model")).toHaveValue(LOCAL_MODEL.id);
+    await expect(page.getByLabel("Target language")).toBeVisible();
     await page.getByPlaceholder("Paste or type the passage").fill("This is a test");
     await page.getByRole("button", { name: "Translate" }).click();
     await expect(page.getByText("Translation complete.")).toBeVisible();
@@ -244,15 +244,15 @@ test.describe("4. Keyboard Navigation", () => {
 // ═══════════════════════════════════════
 
 test.describe("5. Edge Cases", () => {
-  test("5a. translation same language error", async ({ page }) => {
+  test("5a. translation exposes only target language without inert controls", async ({ page }) => {
     await gotoRoute(page, "/translation");
-    // Set both to English
-    await page.getByLabel("Source language").selectOption("en");
-    await page.getByLabel("Target language").selectOption("en");
-    await page.getByPlaceholder("Paste or type the passage").fill("Test text");
-    await page.getByRole("button", { name: "Translate" }).click();
-    await expect(page.getByText("Source and target languages are the same")).toBeVisible();
-    await page.screenshot({ path: S("05a-same-language-error"), fullPage: true });
+    const target = page.getByLabel("Target language");
+    await expect(target).toBeVisible();
+    await target.selectOption("en");
+    await expect(target).toHaveValue("en");
+    await expect(page.getByLabel("Source language")).not.toBeVisible();
+    await expect(page.getByLabel("Model")).not.toBeVisible();
+    await page.screenshot({ path: S("05a-target-language-only"), fullPage: true });
   });
 
   test("5b. translation empty source text does nothing", async ({ page }) => {
@@ -369,8 +369,8 @@ test.describe("7. Focus States", () => {
 
   test("7c. select focus ring visible", async ({ page }) => {
     await gotoRoute(page, "/settings");
-    await page.getByRole("button", { name: "Appearance" }).click();
-    const select = page.getByLabel("Navigation sidebar");
+    const select = page.getByRole("combobox", { name: "Provider" });
+    await expect(select).toBeEnabled();
     await select.focus();
     await expect(select).toBeFocused();
     await page.screenshot({ path: S("07c-select-focus-ring"), fullPage: true });

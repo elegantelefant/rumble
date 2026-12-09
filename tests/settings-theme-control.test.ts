@@ -1,5 +1,5 @@
-// ABOUTME: Guards against offering the inert Theme control in Settings.
-// ABOUTME: Keeps both working sidebar selects in the appearance form.
+// ABOUTME: Guards against offering inert Appearance/Theme controls in Settings.
+// ABOUTME: Verifies dead appearanceSettings and sidebar layout selects remain absent.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -11,14 +11,12 @@ describe("Settings appearance controls", () => {
     expect(source).not.toMatch(/<select\b[^>]*v-model="appearanceSettings\.theme"/);
   });
 
-  it("has no theme key in appearanceSettings", () => {
-    const appearance = source.match(/const appearanceSettings = reactive\(\{([\s\S]*?)\}\);/);
-    expect(appearance).not.toBeNull();
-    expect(appearance![1]).not.toMatch(/\btheme\s*:/);
+  it("has no dead appearanceSettings object", () => {
+    expect(source).not.toMatch(/const appearanceSettings\b/);
   });
 
-  it("keeps both sidebar selects", () => {
-    expect(source).toMatch(/<label\b[^>]*>\s*Navigation sidebar\s*<select\b[^>]*v-model="appearanceSettings\.navigationSidebar"/);
-    expect(source).toMatch(/<label\b[^>]*>\s*Chat\/history sidebar\s*<select\b[^>]*v-model="appearanceSettings\.contextSidebar"/);
+  it("has no dead sidebar layout selects", () => {
+    expect(source).not.toMatch(/<label\b[^>]*>\s*Navigation sidebar\s*<select\b/);
+    expect(source).not.toMatch(/<label\b[^>]*>\s*Chat\/history sidebar\s*<select\b/);
   });
 });

@@ -20,16 +20,19 @@ test.describe("App Shell & Navigation", () => {
     await expect(sidebar.getByText("Settings")).toBeVisible();
   });
 
-  test("sidebar shows user info and version", async ({ page }) => {
+  test("sidebar hides empty session and shows version", async ({ page }) => {
     await gotoRoute(page, "/review");
     const sidebar = page.locator("aside.sidebar");
-    await expect(sidebar.getByText("Local User")).toBeVisible();
+    await expect(sidebar.getByText("Local User")).not.toBeVisible();
     await expect(sidebar.getByText("Rumble", { exact: true })).toBeVisible();
   });
 
-  test("Evidence Review shows Coming Soon badge", async ({ page }) => {
+  test("dead Evidence Review link and route are removed", async ({ page }) => {
     await gotoRoute(page, "/review");
-    await expect(page.getByText("Coming Soon")).toBeVisible();
+    await expect(page.getByText("Evidence Review")).not.toBeVisible();
+    await expect(page.getByText("Coming Soon")).not.toBeVisible();
+    await gotoRoute(page, "/evidence");
+    await expect(page).toHaveURL(/\/review/);
   });
 
   test("unknown routes redirect to /review", async ({ page }) => {
