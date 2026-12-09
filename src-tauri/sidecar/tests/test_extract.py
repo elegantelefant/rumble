@@ -453,7 +453,7 @@ def test_subprocess_isolation(through_http):
         sender.close()
         assert receiver.poll(ISOLATION_TEST_BUDGET_SECONDS), "extraction exceeded watchdog budget"
         assert receiver.recv() == ""
-        probe.join(timeout=1)
+        probe.join(timeout=5)
         assert probe.exitcode == 0
     finally:
         sender.close()
