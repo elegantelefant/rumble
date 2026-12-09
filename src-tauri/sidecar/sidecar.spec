@@ -79,7 +79,10 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 # Apple's bundle layout requires), shipped as a helper inside the signed .app (Contents/Helpers):
 # nothing is unpacked to a temp folder at launch, and every library is sealed by a signature (#157).
 # Elsewhere: onefile, shipped as a Tauri externalBin.
+# Windows: console=False suppresses the visible console window when Tauri spawns the sidecar;
+# piped stdout/stderr handles still carry PORT: and startup logs (#219).
 ONEDIR = sys.platform == "darwin"
+CONSOLE = sys.platform != "win32"
 
 exe = EXE(
     pyz,
@@ -92,7 +95,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    console=CONSOLE,
 )
 
 if ONEDIR:
