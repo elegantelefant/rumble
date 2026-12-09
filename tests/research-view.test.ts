@@ -6,6 +6,48 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import ResearchView from "../src/views/ResearchView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+import { flushPromises } from "@vue/test-utils"
+import { defineComponent, h, KeepAlive, ref } from "vue"
+import { createResearchJob, listJobs, pollResearchResult, waitForResearch } from "../src/api/sidecar"
+
+vi.mock("../src/api/sidecar", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/api/sidecar")>()),
+  listJobs: vi.fn(),
+  pollResearchResult: vi.fn(),
+  createResearchJob: vi.fn(),
+  waitForResearch: vi.fn(),
+}))
+
+const storedResearch = (id: string, query: string) => ({
+  id, type: "research", status: "completed" as const, query, created_at: "2026-12-08T09:00:00+00:00", completed_at: "2026-12-08T09:01:00+00:00",
+})
+
+// ResearchView is kept alive in the app shell; leaving and returning re-runs its history load.
+function mountKeptAlive() {
+  const shown = ref(true)
+  const Elsewhere = defineComponent({ render: () => h("p", "elsewhere") })
+  const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [shown.value ? h(ResearchView) : h(Elsewhere)]) })
+  const wrapper = mount(Host, { global: { provide: { [TOAST_KEY as symbol]: { addToast: mockAddToast } } } })
+  async function leaveAndReturn() {
+    shown.value = false
+    await flushPromises()
+    shown.value = true
+    await flushPromises()
+  }
+  return { wrapper, leaveAndReturn }
+}
+
+async function ask(wrapper: ReturnType<typeof mount>, question: string) {
+  await wrapper.find("textarea").setValue(question)
+  await wrapper.findAll("button").find((b) => b.text() === "Start Research")!.trigger("click")
+  await flushPromises()
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => { resolve = r })
+  return { promise, resolve }
+}
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(),
@@ -36,6 +78,7 @@ beforeEach(() => {
   // Every launch starts in local mode, where the fallback model is offered.
   backendMode.value = "ollama"
   vi.clearAllMocks()
+  vi.mocked(listJobs).mockResolvedValue([])
 })
 
 describe("ResearchView", () => {
@@ -124,5 +167,81 @@ describe("ResearchView", () => {
     expect(link.text()).toBe("Elefant")
     await link.trigger("click")
     expect(openUrl).toHaveBeenCalledWith("https://elefant.legal")
+  })
+
+  it("restores research threads kept from an earlier session with their findings", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-r1", type: "research", status: "completed", query: "Is a click-wrap NDA enforceable?", created_at: "2026-12-08T09:00:00+00:00", completed_at: "2026-12-08T09:01:00+00:00" },
+    ])
+    vi.mocked(pollResearchResult).mockResolvedValue({ report_id: "job-r1", status: "completed", result: "Yes, where assent is clear.", sources: [{ id: "s1", title: "Specht v Netscape" }] } as never)
+    const wrapper = mountResearch()
+    await flushPromises()
+
+    expect(listJobs).toHaveBeenCalledWith("research")
+    await wrapper.findAll("button").find((b) => b.text().includes("Is a click-wrap NDA enforceable?"))!.trigger("click")
+    expect(wrapper.text()).toContain("Yes, where assent is clear.")
+    expect(wrapper.text()).toContain("Specht v Netscape")
+  })
+
+  it("keeps a thread started while restored findings are still loading", async () => {
+    const findings = deferred<never>()
+    vi.mocked(listJobs).mockResolvedValue([storedResearch("job-r1", "Earlier question")])
+    vi.mocked(pollResearchResult).mockReturnValue(findings.promise)
+    const wrapper = mountResearch()
+    await flushPromises()
+
+    await wrapper.findAll("button").find((b) => b.text() === "New Thread")!.trigger("click")
+    findings.resolve({ report_id: "job-r1", status: "completed", result: "Answer.", sources: [] } as never)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("Untitled research thread")
+    expect(wrapper.text()).toContain("Earlier question")
+  })
+
+  it("keeps a running thread whose job the store has not listed yet when the view is shown again", async () => {
+    vi.mocked(createResearchJob).mockResolvedValue({ report_id: "job-new", status: "queued" } as never)
+    vi.mocked(waitForResearch).mockReturnValue(new Promise(() => {}))
+    const { wrapper, leaveAndReturn } = mountKeptAlive()
+    await flushPromises()
+    await wrapper.findAll("button").find((b) => b.text() === "New Thread")!.trigger("click")
+    await ask(wrapper, "Question still being researched")
+
+    await leaveAndReturn()
+
+    expect(wrapper.text()).toContain("Question still being researched")
+  })
+
+  it("keeps a follow-up on a restored thread in that thread, not as a second one", async () => {
+    vi.mocked(listJobs).mockResolvedValue([storedResearch("job-r1", "Original question")])
+    vi.mocked(pollResearchResult).mockResolvedValue({ report_id: "job-r1", status: "completed", result: "First answer.", sources: [] } as never)
+    vi.mocked(createResearchJob).mockResolvedValue({ report_id: "job-r2", status: "queued" } as never)
+    vi.mocked(waitForResearch).mockResolvedValue({ report_id: "job-r2", status: "completed", result: "Follow-up answer.", sources: [] } as never)
+    const { wrapper, leaveAndReturn } = mountKeptAlive()
+    await flushPromises()
+    await wrapper.findAll("aside button").find((b) => b.text().includes("Original question"))!.trigger("click")
+    await ask(wrapper, "Follow-up question")
+    vi.mocked(listJobs).mockResolvedValue([storedResearch("job-r2", "Follow-up question"), storedResearch("job-r1", "Original question")])
+
+    await leaveAndReturn()
+
+    expect(wrapper.findAll("aside button").filter((b) => b.text().includes("Follow-up question"))).toHaveLength(0)
+    expect(wrapper.text()).toContain("Follow-up answer.")
+  })
+
+  it("restores the other threads when one job's findings cannot be read", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.mocked(listJobs).mockResolvedValue([storedResearch("job-bad", "Unreadable question"), storedResearch("job-ok", "Readable question")])
+    vi.mocked(pollResearchResult).mockImplementation(async (id) => {
+      if (id === "job-bad") throw "malformed result"
+      return { report_id: id, status: "completed", result: "Readable answer.", sources: [] } as never
+    })
+    const wrapper = mountResearch()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("Readable question")
+    expect(wrapper.text()).toContain("Unreadable question")
+    expect(wrapper.text()).toContain("Findings couldn't be loaded.")
+    expect(logged).toHaveBeenCalledWith("Failed to load research findings for job job-bad:", "malformed result")
+    logged.mockRestore()
   })
 })

@@ -1,19 +1,22 @@
 <script setup lang="ts">
 defineOptions({ name: "TranslationView" });
-import { computed, ref, watch } from "vue";
+import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { translate } from "../api/sidecar";
+import { getJobResult, listJobs, translate } from "../api/sidecar";
+import type { JobResponse } from "../api/models/jobResponse";
 import { useToast } from "../composables/toast";
 import { generateId } from "../utils/ids";
 
 type TranslationJob = {
   id: string;
-  targetLanguage: string;
+  // Unknown for a restored job: the job list carries only its source text.
+  targetLanguage?: string;
   inputText: string;
   outputText: string;
   status: "draft" | "complete";
   createdAt: string;
   lastUpdated: string;
+  restored?: boolean;
 };
 
 const targetLanguage = ref("es");
@@ -35,6 +38,8 @@ const jobs = ref<TranslationJob[]>([
   },
 ]);
 
+const sampleJobIds = new Set(jobs.value.map((job) => job.id));
+
 const activeJobId = ref(jobs.value[0]?.id ?? null);
 
 const activeJob = computed(() =>
@@ -43,7 +48,7 @@ const activeJob = computed(() =>
 
 function updateEditorFromJob(job: TranslationJob | null) {
   if (!job) return;
-  targetLanguage.value = job.targetLanguage;
+  if (job.targetLanguage) targetLanguage.value = job.targetLanguage;
   sourceText.value = job.inputText;
   translatedText.value = job.outputText;
 }
@@ -65,6 +70,58 @@ const translationDocs = computed(() =>
 );
 
 const toast = useToast();
+
+async function storedTranslation(job: JobResponse): Promise<string> {
+  if (job.status !== "completed") return "";
+  try {
+    const result = (await getJobResult(job.id)).result as { translated_text?: unknown } | undefined;
+    return typeof result?.translated_text === "string" ? result.translated_text : "";
+  } catch (error) {
+    // One unreadable job keeps its source text in the list rather than failing the whole history.
+    console.error(`Failed to load translation for job ${job.id}:`, error);
+    return "";
+  }
+}
+
+async function restoredTranslation(job: JobResponse): Promise<TranslationJob> {
+  return {
+    id: job.id,
+    inputText: job.query ?? "",
+    outputText: await storedTranslation(job),
+    status: job.status === "completed" ? "complete" : "draft",
+    createdAt: job.created_at,
+    lastUpdated: job.completed_at ?? job.created_at,
+    restored: true,
+  };
+}
+
+// Stored translations come from the sidecar's job store, rebuilt on every load so
+// deleted or expired ones disappear.
+async function loadHistory() {
+  try {
+    const restored = await Promise.all((await listJobs("translate")).map(restoredTranslation));
+    const live = jobs.value.filter((job) => !job.restored);
+    jobs.value = [
+      ...live.filter((job) => !sampleJobIds.has(job.id)),
+      ...restored,
+      ...live.filter((job) => sampleJobIds.has(job.id)),
+    ];
+    if (!jobs.value.some((job) => job.id === activeJobId.value)) activeJobId.value = jobs.value[0]?.id ?? null;
+  } catch (error) {
+    // Kept as it was; the next load retries, as the model list does.
+    console.error("Failed to load translation history from sidecar:", error);
+  }
+}
+
+// A kept-alive view runs both hooks on its first mount; one load at a time.
+let historyLoad: Promise<void> | null = null;
+function reloadHistory() {
+  historyLoad ??= loadHistory().finally(() => {
+    historyLoad = null;
+  });
+}
+onMounted(reloadHistory);
+onActivated(reloadHistory);
 
 async function runTranslation() {
   const input = sourceText.value.trim();
@@ -157,7 +214,7 @@ const dashboardNotes = [
               @click="activateJob(job)"
             >
               <div class="flex items-center justify-between text-sm font-semibold text-[var(--primary-800)]">
-                <span>→ {{ job.targetLanguage.toUpperCase() }}</span>
+                <span>{{ job.targetLanguage ? `→ ${job.targetLanguage.toUpperCase()}` : "Restored" }}</span>
                 <span class="text-xs text-[var(--primary-500)]">{{ new Date(job.lastUpdated).toLocaleString() }}</span>
               </div>
               <p class="mt-1 text-xs text-[var(--primary-600)]">

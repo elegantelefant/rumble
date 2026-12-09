@@ -5,6 +5,14 @@ import { mount } from "@vue/test-utils"
 import TranslationView from "../src/views/TranslationView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+import { flushPromises } from "@vue/test-utils"
+import { getJobResult, listJobs } from "../src/api/sidecar"
+
+vi.mock("../src/api/sidecar", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/api/sidecar")>()),
+  listJobs: vi.fn(),
+  getJobResult: vi.fn(),
+}))
 
 vi.mock("../src/modules/backend/backendClient", () => ({
   backendRegistry: { value: [] },
@@ -30,6 +38,11 @@ beforeEach(() => {
   // Every launch starts in local mode, where the fallback model is offered.
   backendMode.value = "ollama"
   vi.clearAllMocks()
+  vi.mocked(listJobs).mockResolvedValue([])
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe("TranslationView", () => {
@@ -104,5 +117,68 @@ describe("TranslationView", () => {
   it("renders translation notes", () => {
     const wrapper = mountTranslation()
     expect(wrapper.text()).toContain("terminology varies across jurisdictions")
+  })
+
+  it("restores translations kept by the sidecar into the history list", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-t1", type: "translate", status: "completed", query: "Le contrat est résilié.", created_at: "2026-12-08T09:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({ id: "job-t1", status: "completed", result: { translated_text: "The contract is terminated." } } as never)
+    vi.stubGlobal("confirm", () => true)  // the sample entry's text is in the editor
+    const wrapper = mountTranslation()
+    await flushPromises()
+
+    expect(listJobs).toHaveBeenCalledWith("translate")
+    await wrapper.findAll("button").find((b) => b.text().includes("Le contrat est résilié."))!.trigger("click")
+    expect((wrapper.findAll("textarea").at(-1)!.element as HTMLTextAreaElement).value).toBe("The contract is terminated.")
+  })
+
+  it("keeps the chosen target language when a restored translation is opened", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-t1", type: "translate", status: "completed", query: "Le contrat est résilié.", created_at: "2026-12-08T09:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({ id: "job-t1", status: "completed", result: { translated_text: "The contract is terminated." } } as never)
+    vi.stubGlobal("confirm", () => true)
+    const wrapper = mountTranslation()
+    await flushPromises()
+    await wrapper.find("select").setValue("de")
+
+    const restored = wrapper.findAll("aside button").find((b) => b.text().includes("Le contrat est résilié."))!
+    await restored.trigger("click")
+
+    expect((wrapper.find("select").element as HTMLSelectElement).value).toBe("de")
+    expect(restored.text()).not.toContain("→")
+  })
+
+  it("lists restored translations above the sample entry", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-t1", type: "translate", status: "completed", query: "Le contrat est résilié.", created_at: "2026-12-08T09:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({ id: "job-t1", status: "completed", result: { translated_text: "The contract is terminated." } } as never)
+    const wrapper = mountTranslation()
+    await flushPromises()
+
+    const history = wrapper.findAll("aside li button").map((b) => b.text())
+    expect(history[0]).toContain("Le contrat est résilié.")
+    expect(history[1]).toContain("Veuillez confirmer")
+  })
+
+  it("restores the other translations when one job's result cannot be read", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-bad", type: "translate", status: "completed", query: "Texte illisible.", created_at: "2026-12-08T09:00:00+00:00" },
+      { id: "job-ok", type: "translate", status: "completed", query: "Texte lisible.", created_at: "2026-12-08T08:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockImplementation(async (id) => {
+      if (id === "job-bad") throw "job not found"
+      return { id, status: "completed", result: { translated_text: "Readable text." } } as never
+    })
+    const wrapper = mountTranslation()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("Texte illisible.")
+    expect(wrapper.text()).toContain("Texte lisible.")
+    expect(logged).toHaveBeenCalledWith("Failed to load translation for job job-bad:", "job not found")
+    logged.mockRestore()
   })
 })
