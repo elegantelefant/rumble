@@ -85,6 +85,19 @@ describe("TranslationView", () => {
     expect(labels).toEqual(["→ EN"])
   })
 
+  it("the active job's border is not cancelled by a transparent one", async () => {
+    vi.mocked(translate).mockResolvedValue({ translated_text: "Please confirm." } as never)
+    const wrapper = mountTranslation()
+    await flushPromises()
+    await wrapper.findAll("textarea")[0].setValue("Veuillez confirmer.")
+    await wrapper.findAll("button").find((b) => b.text() === "Translate")!.trigger("click")
+    await flushPromises()
+
+    const active = wrapper.findAll("aside li > button").find((b) => b.classes().includes("border-[var(--accent-500)]"))
+    expect(active).toBeDefined()
+    expect(active!.classes()).not.toContain("border-transparent")
+  })
+
   it("starts with an empty source text", () => {
     const wrapper = mountTranslation()
     expect(wrapper.findAll("textarea")[0].element.value).toBe("")

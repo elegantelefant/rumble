@@ -311,8 +311,8 @@ const workflowNotes = [
           <li v-for="thread in threads" :key="thread.id">
             <button
               type="button"
-              class="group flex w-full flex-col rounded-lg border border-transparent bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
-              :class="activeThread?.id === thread.id ? 'border-[var(--accent-500)] shadow-sm' : ''"
+              class="group flex w-full flex-col rounded-lg border bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
+              :class="activeThread?.id === thread.id ? 'border-[var(--accent-500)] shadow-sm' : 'border-transparent'"
               @click="activateThread(thread.id)"
             >
               <div class="flex items-center justify-between">
