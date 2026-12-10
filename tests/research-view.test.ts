@@ -118,6 +118,20 @@ describe("ResearchView", () => {
     expect(threadButtons[1].classes()).toContain("border-[var(--accent-500)]")
   })
 
+  it("the active thread's border is not cancelled by a transparent one", async () => {
+    const wrapper = mountResearch()
+    const threadButtons = wrapper.findAll("aside li > button")
+    await threadButtons[1].trigger("click")
+    expect(threadButtons[1].classes()).not.toContain("border-transparent")
+  })
+
+  it("inactive threads keep a transparent border", async () => {
+    const wrapper = mountResearch()
+    const threadButtons = wrapper.findAll("aside li > button")
+    await threadButtons[1].trigger("click")
+    expect(threadButtons[0].classes()).toContain("border-transparent")
+  })
+
   it("renders model selector with available models", () => {
     const wrapper = mountResearch()
     const select = wrapper.find("select")

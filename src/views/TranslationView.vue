@@ -209,8 +209,8 @@ const dashboardNotes = [
           <li v-for="job in jobs" :key="job.id">
             <button
               type="button"
-              class="group flex w-full flex-col rounded-lg border border-transparent bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
-              :class="activeJob?.id === job.id ? 'border-[var(--accent-500)] shadow-sm' : ''"
+              class="group flex w-full flex-col rounded-lg border bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
+              :class="activeJob?.id === job.id ? 'border-[var(--accent-500)] shadow-sm' : 'border-transparent'"
               @click="activateJob(job)"
             >
               <div class="flex items-center justify-between text-sm font-semibold text-[var(--primary-800)]">

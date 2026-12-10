@@ -138,7 +138,7 @@ onMounted(checkStatus);
             </p>
           </div>
 
-          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
+          <p v-if="errorDetail" class="alert-destructive">
             {{ errorDetail }}
           </p>
         </div>
@@ -187,7 +187,7 @@ onMounted(checkStatus);
             </li>
           </ol>
 
-          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
+          <p v-if="errorDetail" class="alert-destructive">
             {{ errorDetail }}
           </p>
 
@@ -225,7 +225,7 @@ onMounted(checkStatus);
             </p>
           </div>
 
-          <p v-if="errorDetail" class="rounded-lg bg-[var(--card)] px-4 py-2 text-sm text-[var(--error)]">
+          <p v-if="errorDetail" class="alert-destructive">
             {{ errorDetail }}
           </p>
 
