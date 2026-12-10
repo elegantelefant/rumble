@@ -120,11 +120,11 @@ describe("SettingsView", () => {
     expect(wrapper.find("h1").text()).toBe("Settings")
   })
 
-  it("renders all three tabs", () => {
+  it("renders Providers and Templates tabs without Appearance", () => {
     const wrapper = mountSettings()
     expect(wrapper.text()).toContain("Providers & API keys")
     expect(wrapper.text()).toContain("Templates & workspace storage")
-    expect(wrapper.text()).toContain("Appearance")
+    expect(wrapper.findAll("button").some((b) => b.text() === "Appearance")).toBe(false)
   })
 
   // Sync has no tab at all now (#87 review, Ask 3): hidden, not disabled --
@@ -139,11 +139,9 @@ describe("SettingsView", () => {
     expect(wrapper.text()).toContain("Configured secrets")
   })
 
-  it("switches to appearance tab on click", async () => {
+  it("has no dead layout preferences section", () => {
     const wrapper = mountSettings()
-    const tabs = wrapper.findAll("button").filter((b) => b.text() === "Appearance")
-    await tabs[0].trigger("click")
-    expect(wrapper.text()).toContain("Layout preferences")
+    expect(wrapper.text()).not.toContain("Layout preferences")
   })
 
   // Nothing reads the layout preferences, so a packaged build offers no tab for them.
@@ -293,9 +291,8 @@ describe("SettingsView", () => {
     it("fills the form from saved settings on mount", async () => {
       mockCommands({ load_settings: () => saved })
       const wrapper = await mountAndLoad()
-      await openTab(wrapper, "Appearance")
-      const navigation = wrapper.findAll("label").find((l) => l.text().includes("Navigation sidebar"))!.get("select")
-      expect((navigation.element as HTMLSelectElement).value).toBe("right")
+      await openTab(wrapper, "Templates")
+      expect(inputByValue(wrapper, "/firm/templates")).toBeDefined()
     })
 
     it("shows no briefcase or resource controls in the Templates tab", async () => {
@@ -322,7 +319,7 @@ describe("SettingsView", () => {
       const wrapper = await mountAndLoad()
       await submit(wrapper)
       expect(savedPayload().workspace.templatesPath).toBe("/firm/templates")
-      expect(savedPayload().appearance.showChatSidebarByDefault).toBe(true)
+      expect(savedPayload().localConfig.host).toBe("http://127.0.0.1")
     })
 
     it("describes the template library as what Document Draft reads, not a clause feed", async () => {
@@ -374,24 +371,28 @@ describe("SettingsView", () => {
       mockCommands({
         load_settings: () => ({
           workspace: { templatesPath: 3 },
-          appearance: { navigationSidebar: 3 },
+          localConfig: { port: 11434 },
         }),
         save_settings: () => null,
       })
       const wrapper = await mountAndLoad()
       await submit(wrapper)
       expect(savedPayload().workspace.templatesPath).toBe("~/Documents/LegalTemplates")
-      expect(savedPayload().appearance.navigationSidebar).toBe("left")
+      expect(savedPayload().localConfig.port).toBe("11434")
     })
 
     it("does not carry unknown saved keys into the form", async () => {
       mockCommands({
-        load_settings: () => ({ appearance: { theme: "dark", legacyColour: "teal" } }),
+        load_settings: () => ({
+          appearance: { theme: "dark", legacyColour: "teal" },
+          workspace: { templatesPath: "/firm/templates", legacyFlag: true },
+        }),
         save_settings: () => null,
       })
       const wrapper = await mountAndLoad()
       await submit(wrapper)
-      expect(savedPayload().appearance).not.toHaveProperty("legacyColour")
+      expect(savedPayload()).not.toHaveProperty("appearance")
+      expect(savedPayload().workspace).not.toHaveProperty("legacyFlag")
     })
 
     it("starts from defaults and no error on first run", async () => {
@@ -409,9 +410,8 @@ describe("SettingsView", () => {
         "Couldn't load saved settings: failed to parse settings.json",
         "error",
       )
-      await openTab(wrapper, "Appearance")
-      const navigation = wrapper.findAll("label").find((l) => l.text().includes("Navigation sidebar"))!.get("select")
-      expect((navigation.element as HTMLSelectElement).value).toBe("left")
+      await openTab(wrapper, "Templates")
+      expect(inputByValue(wrapper, "~/Documents/LegalTemplates")).toBeDefined()
     })
 
     it("unlocks the form after a failed load", async () => {
@@ -468,20 +468,15 @@ describe("SettingsView", () => {
       expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "save_settings")).toBe(false)
     })
 
-    it("saves all three groups, including unsaved edits", async () => {
+    it("saves active settings groups without dead appearanceSettings, including unsaved edits", async () => {
       mockCommands({ load_settings: () => saved, save_settings: () => null })
       const wrapper = await mountAndLoad()
       await openTab(wrapper, "Templates")
       await wrapper.find("input").setValue("/firm/updated-templates")
       await submit(wrapper)
       const settings = savedPayload()
-      expect(Object.keys(settings).sort()).toEqual(["appearance", "localConfig", "workspace"])
+      expect(Object.keys(settings).sort()).toEqual(["localConfig", "workspace"])
       expect(settings.workspace).toEqual({ templatesPath: "/firm/updated-templates" })
-      expect(settings.appearance).toEqual({
-        navigationSidebar: "right",
-        contextSidebar: "right",
-        showChatSidebarByDefault: true,
-      })
     })
 
     it("saves the loaded local runtime config", async () => {
@@ -556,14 +551,24 @@ describe("SettingsView", () => {
 
   it("loads stored keys from keychain on mount", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "get_api_key" && args?.provider === "openai") return "sk-stored"
+      if (cmd === "has_api_key") return args?.provider === "openai"
       return undefined
     })
     const wrapper = mountSettings()
     await vi.advanceTimersByTimeAsync(0)
-    expect(invoke).toHaveBeenCalledWith("get_api_key", { provider: "openai" })
-    expect(invoke).toHaveBeenCalledWith("get_api_key", { provider: "anthropic" })
+    expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "openai" })
+    expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "anthropic" })
     expect(wrapper.text()).toContain("OpenAI")
+  })
+
+  it("never asks the host for a raw keychain secret", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === "has_api_key" ? true : undefined))
+    mountSettings()
+    await vi.advanceTimersByTimeAsync(0)
+    const commands = vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)
+    expect(commands).toContain("has_api_key")
+    expect(commands).not.toContain("get_api_key")
+    expect(commands).not.toContain("auth_get_token")
   })
 
   it("shows error toast when keychain invoke fails", async () => {
@@ -743,7 +748,7 @@ describe("SettingsView processing mode", () => {
     let hostMode = "byok"
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
       if (cmd === "get_backend_mode") return hostMode
-      if (cmd === "get_api_key") return args?.provider === "openai" ? "sk-stored" : null
+      if (cmd === "has_api_key") return args?.provider === "openai"
       if (cmd === "delete_api_key") hostMode = "ollama"
       return undefined
     })
@@ -806,7 +811,7 @@ describe("SettingsView key changes that the local service fails to follow", () =
         stored = args!.key as string
         throw SAVED_BUT
       }
-      if (cmd === "get_api_key") return args?.provider === "openai" ? stored : null
+      if (cmd === "has_api_key") return args?.provider === "openai" && stored !== null
       return undefined
     })
     const wrapper = mountSettings()
@@ -819,7 +824,7 @@ describe("SettingsView key changes that the local service fails to follow", () =
   it("does not list a key the keychain refused", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "store_api_key") throw "keychain locked"
-      if (cmd === "get_api_key") return null
+      if (cmd === "has_api_key") return false
       return undefined
     })
     const wrapper = mountSettings()
@@ -836,7 +841,7 @@ describe("SettingsView key changes that the local service fails to follow", () =
         stored = null
         throw REMOVED_BUT
       }
-      if (cmd === "get_api_key") return args?.provider === "openai" ? stored : null
+      if (cmd === "has_api_key") return args?.provider === "openai" && stored !== null
       if (cmd === "get_backend_mode") return "ollama"
       return undefined
     })

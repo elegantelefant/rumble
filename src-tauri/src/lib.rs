@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use rand_core::RngCore;
 use reqwest::Client;
 use tauri::image::Image;
 use tauri::ipc::Channel;
@@ -14,13 +15,13 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_opener::OpenerExt;
-use trash::delete;
-use walkdir::WalkDir;
 use docx_rs::{Docx, Paragraph, Run};
 use percent_encoding::percent_decode_str;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
+mod keywrap;
 #[cfg_attr(not(test), allow(dead_code))]
 mod sync_crypto;
 
@@ -268,69 +269,6 @@ impl AppState {
     }
 }
 
-// --- Path validation ---
-
-fn validate_user_path(path: &str) -> Result<PathBuf, String> {
-    let canonical = std::fs::canonicalize(path).map_err(|e| format!("invalid path: {}", e))?;
-    let home = dirs::home_dir().ok_or_else(|| "cannot determine home directory".to_string())?;
-    let temp = std::env::temp_dir();
-    let allowed_roots: Vec<PathBuf> = vec![home, temp];
-    let allowed = allowed_roots
-        .iter()
-        .any(|root| canonical.starts_with(std::fs::canonicalize(root).unwrap_or(root.clone())));
-    if !allowed {
-        return Err(format!(
-            "path {} is outside allowed directories",
-            canonical.display()
-        ));
-    }
-    Ok(canonical)
-}
-
-// --- Filesystem commands (existing) ---
-
-#[derive(serde::Serialize)]
-struct FileInfo {
-    pub path: String,
-    pub size: u64,
-    pub modified: String,
-}
-
-#[tauri::command]
-fn scan_folder(path: String) -> Result<Vec<FileInfo>, String> {
-    let validated = validate_user_path(&path)?;
-    let mut files = Vec::new();
-    for entry in WalkDir::new(validated).max_depth(10).into_iter().filter_map(|e| e.ok()) {
-        let metadata = entry.metadata().map_err(|e| e.to_string())?;
-        if metadata.is_file() {
-            let size = metadata.len();
-            let modified = metadata
-                .modified()
-                .map_err(|e| e.to_string())
-                .and_then(|time| {
-                    let datetime: chrono::DateTime<chrono::Local> = time.into();
-                    Ok(datetime.format("%Y-%m-%d %H:%M:%S").to_string())
-                })
-                .unwrap_or_else(|_| "unknown".to_string());
-            files.push(FileInfo {
-                path: entry.path().display().to_string(),
-                size,
-                modified,
-            });
-            if files.len() >= 10_000 {
-                break;
-            }
-        }
-    }
-    Ok(files)
-}
-
-#[tauri::command]
-fn move_to_trash(path: String) -> Result<(), String> {
-    let validated = validate_user_path(&path)?;
-    delete(&validated).map_err(|e| e.to_string())
-}
-
 // --- API proxy ---
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
@@ -361,11 +299,135 @@ fn timeout_for_path(path: &str, timeouts: &RequestTimeouts) -> Duration {
     }
 }
 
+const TLS_DISABLE_PQ_ENV: &str = "RUMBLE_TLS_DISABLE_PQ";
+const TLS_DPI_FALLBACK_WARNING: &str =
+    "TLS handshake failed; if a corporate firewall/DPI middlebox drops post-quantum \
+     key exchange, retry with RUMBLE_TLS_DISABLE_PQ=1";
+
+fn is_pq_kx_group(group: rustls::NamedGroup) -> bool {
+    matches!(
+        group,
+        rustls::NamedGroup::X25519MLKEM768
+            | rustls::NamedGroup::secp256r1MLKEM768
+            | rustls::NamedGroup::MLKEM512
+            | rustls::NamedGroup::MLKEM768
+            | rustls::NamedGroup::MLKEM1024
+    )
+}
+
+fn tls_disable_pq_from_value(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim), Some("1"))
+}
+
+fn tls_disable_pq_from_env() -> bool {
+    let val = std::env::var(TLS_DISABLE_PQ_ENV).ok();
+    tls_disable_pq_from_value(val.as_deref())
+}
+
+/// Builds the rustls `CryptoProvider` backed by `aws-lc-rs`.
+///
+/// With `prefer-post-quantum`, `aws_lc_rs::default_provider()` offers
+/// `X25519MLKEM768` first (for TLS 1.3), followed by classical ECDHE groups
+/// (`X25519`, `secp256r1`, `secp384r1`). When `disable_pq` is true
+/// (`RUMBLE_TLS_DISABLE_PQ=1`), post-quantum key-exchange groups are stripped
+/// as a fallback for corporate DPI firewalls that drop oversized ClientHello
+/// packets.
+fn tls_crypto_provider(disable_pq: bool) -> rustls::crypto::CryptoProvider {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    if disable_pq {
+        provider.kx_groups.retain(|kx| !is_pq_kx_group(kx.name()));
+    }
+    provider
+}
+
+/// Installs the process-wide rustls `CryptoProvider` once (no-op if already installed).
+pub fn install_tls_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let disable_pq = tls_disable_pq_from_env();
+        if disable_pq {
+            log::warn!(
+                "[tls] {TLS_DISABLE_PQ_ENV}=1 set; post-quantum key exchange disabled (DPI fallback)"
+            );
+        }
+        let _ = tls_crypto_provider(disable_pq).install_default();
+    }
+}
+
+/// Steps one level deeper into an error chain, unwrapping `std::io::Error::get_ref()`
+/// directly because `io::Error::source()` forwards to the inner error's `source()`
+/// and skips the wrapped error itself (which `hyper-rustls` nests around `tokio-rustls`).
+fn next_error_source<'a>(
+    err: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    if let Some(io_err) = err.downcast_ref::<std::io::Error>() {
+        if let Some(inner) = io_err.get_ref() {
+            return Some(inner);
+        }
+    }
+    err.source()
+}
+
+/// Returns true if `err` (or any error in its chain) indicates a TLS handshake
+/// failure: a `rustls::Error` or a `tokio-rustls` handshake EOF.
+fn is_tls_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = current {
+        if e.is::<rustls::Error>() {
+            return true;
+        }
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            if io_err.kind() == std::io::ErrorKind::UnexpectedEof
+                && io_err.to_string().contains("tls handshake")
+            {
+                return true;
+            }
+        }
+        current = next_error_source(e);
+    }
+    false
+}
+
+fn error_chain_has_io_kind(
+    err: &(dyn std::error::Error + 'static),
+    kind: std::io::ErrorKind,
+) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = current {
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            if io_err.kind() == kind {
+                return true;
+            }
+        }
+        current = next_error_source(e);
+    }
+    false
+}
+
+/// Returns a warning naming `RUMBLE_TLS_DISABLE_PQ=1` when `err` looks like a
+/// TLS failure while post-quantum key exchange is enabled.
+fn tls_failure_warning(err: &reqwest::Error, pq_disabled: bool) -> Option<String> {
+    if pq_disabled {
+        return None;
+    }
+    let https_handshake_reset = err.url().is_some_and(|u| u.scheme() == "https")
+        && err.is_connect()
+        && error_chain_has_io_kind(err, std::io::ErrorKind::ConnectionReset);
+    if is_tls_error(err) || https_handshake_reset {
+        Some(format!("[tls] {TLS_DPI_FALLBACK_WARNING}"))
+    } else {
+        None
+    }
+}
+
 /// The host's one HTTP client. `no_proxy()` turns off env and system proxies, so
 /// loopback traffic (document text, the shared secret, the bearer token) never
-/// transits a configured proxy (#73). Cloud calls go direct too.
+/// transits a configured proxy (#73). Cloud calls go direct too, using rustls
+/// with aws-lc-rs (preferring `X25519MLKEM768` + TLS 1.3; DPI fallback via
+/// `RUMBLE_TLS_DISABLE_PQ=1`).
 pub fn http_client() -> Client {
+    install_tls_crypto_provider();
     Client::builder()
+        .use_rustls_tls()
         .no_proxy()
         .timeout(REQUEST_TIMEOUTS.default)
         .build()
@@ -420,7 +482,12 @@ async fn make_http_request(
         builder = builder.json(&data);
     }
 
-    let response = builder.send().await.map_err(|e| e.to_string())?;
+    let response = builder.send().await.map_err(|e| {
+        if let Some(warning) = tls_failure_warning(&e, tls_disable_pq_from_env()) {
+            log::warn!("{warning}");
+        }
+        e.to_string()
+    })?;
     let status = response.status();
     log::info!("HTTP response status {}", status.as_u16());
 
@@ -751,11 +818,117 @@ fn keyring_entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE_NAME, key).map_err(|e| e.to_string())
 }
 
-fn database_key(data_dir: &Path) -> Result<String, String> {
-    let entry = keyring_entry("db_key")?;
-    resolve_database_key(entry.get_password(), data_dir, |key| {
-        entry.set_password(key).map_err(|e| e.to_string())
-    })
+const DB_KEY_ENTRY: &str = "db_key";
+/// The database key sealed to this device (keywrap), kept in the non-roaming local data dir
+/// beside settings.json, so it neither roams nor moves with a data dir migration.
+const SEALED_DB_KEY_FILE: &str = "db_key.sealed";
+
+struct DatabaseKey {
+    key: Zeroizing<String>,
+    /// Held sealed, so a keychain copy can be retired once the sidecar has opened rumble.db with it.
+    sealed: bool,
+}
+
+fn database_key(data_dir: &Path, key_dir: &Path) -> Result<DatabaseKey, String> {
+    database_key_with(data_dir, key_dir, || keyring_entry(DB_KEY_ENTRY))
+}
+
+/// `keychain_entry` is called only when nothing is sealed, so a broken keychain can't stop a
+/// start that doesn't need it.
+fn database_key_with(
+    data_dir: &Path,
+    key_dir: &Path,
+    keychain_entry: impl Fn() -> Result<keyring::Entry, String>,
+) -> Result<DatabaseKey, String> {
+    let sealed_path = key_dir.join(SEALED_DB_KEY_FILE);
+    resolve_sealed_database_key(
+        std::fs::read(&sealed_path),
+        |sealed| {
+            let (protection, key) = keywrap::open(sealed)?;
+            log::info!("[keywrap] database key opened with {}", protection.label());
+            Ok(key)
+        },
+        || {
+            let entry = keychain_entry()?;
+            resolve_database_key(entry.get_password(), data_dir, |key| entry.set_password(key).map_err(|e| e.to_string()))
+        },
+        |key| seal_database_key(key, &sealed_path),
+    )
+}
+
+/// The sealed key when there is one: if it won't open, that is an error, never a reason to
+/// fall back to the keychain or mint a key. Without one, the keychain key (minted only where
+/// resolve_database_key allows) is used, and sealed if this device can.
+fn resolve_sealed_database_key(
+    sealed: std::io::Result<Vec<u8>>,
+    open: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, String>,
+    keychain: impl FnOnce() -> Result<String, String>,
+    seal: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<DatabaseKey, String> {
+    match sealed {
+        Ok(blob) => {
+            let unreadable = |e: String| {
+                log::error!("[keywrap] failed to open the sealed database key: {}", e);
+                DB_KEY_UNREADABLE_MESSAGE.to_string()
+            };
+            let bytes = open(&blob).map_err(unreadable)?;
+            let key = std::str::from_utf8(&bytes)
+                .ok()
+                .filter(|key| is_database_key(key))
+                .ok_or_else(|| unreadable("not a database key".into()))?;
+            Ok(DatabaseKey { key: Zeroizing::new(key.to_string()), sealed: true })
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let key = Zeroizing::new(keychain()?);
+            let sealed = seal(&key)
+                .inspect_err(|e| log::warn!("[keywrap] database key stays in the keychain: {}", e))
+                .is_ok();
+            Ok(DatabaseKey { key, sealed })
+        }
+        Err(e) => {
+            log::error!("[keywrap] failed to read the sealed database key: {}", e);
+            Err(DB_KEY_UNREADABLE_MESSAGE.into())
+        }
+    }
+}
+
+/// Seals `key` to this device, and writes it only once the sealed copy opens to `key` again.
+fn seal_database_key(key: &str, path: &Path) -> Result<(), String> {
+    let (protection, blob) = keywrap::seal(key.as_bytes(), keywrap::software_keys_allowed())?;
+    if keywrap::open(&blob)?.1.as_slice() != key.as_bytes() {
+        return Err("the sealed database key opened to a different key".into());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    write_secret_atomically(path, |mut file| std::io::Write::write_all(&mut file, &blob).map_err(|e| e.to_string()))?;
+    log::info!("[keywrap] database key sealed with {}", protection.label());
+    Ok(())
+}
+
+/// Whether the keychain still holds `in_use`, a key now held sealed. A different key is never retired.
+fn keychain_copy_is_retirable(stored: keyring::Result<String>, in_use: &str) -> bool {
+    matches!(stored.map(Zeroizing::new), Ok(stored) if stored.as_str() == in_use)
+}
+
+/// Deletes the roaming keychain copy of the sealed database key. Called only once the sidecar,
+/// which opens rumble.db at startup, has answered with that key.
+fn retire_keychain_database_key(in_use: &str) {
+    let retired = keyring_entry(DB_KEY_ENTRY).and_then(|entry| {
+        if !keychain_copy_is_retirable(entry.get_password(), in_use) {
+            return Ok(false);
+        }
+        entry.delete_credential().map(|()| true).map_err(|e| e.to_string())
+    });
+    match retired {
+        Ok(true) => log::info!("[keywrap] keychain copy of the database key retired"),
+        Ok(false) => {}
+        Err(e) => log::warn!("[keywrap] keychain copy of the database key kept: {}", e),
+    }
+}
+
+fn is_database_key(key: &str) -> bool {
+    key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The database key from the keychain lookup `stored`, minting and `store`-ing one
@@ -768,17 +941,15 @@ fn resolve_database_key(
     store: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<String, String> {
     match stored {
-        Ok(key) if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(key),
+        Ok(key) if is_database_key(&key) => Ok(key),
         Ok(_) => Err("Invalid database key in system keychain".into()),
         Err(keyring::Error::NoEntry) if holds_encrypted_database(data_dir) => Err(DB_KEY_MISSING_MESSAGE.into()),
         Err(keyring::Error::NoEntry) => {
-            // Each first byte is unmasked OS randomness from UUID v4; version/variant
-            // bits occur elsewhere. Collect 32 independent random bytes, encoded as hex.
-            let key: String = (0..32)
-                .map(|_| format!("{:02x}", Uuid::new_v4().as_bytes()[0]))
-                .collect();
+            let mut bytes = Zeroizing::new([0u8; 32]);
+            rand_core::OsRng.fill_bytes(bytes.as_mut());
+            let key = Zeroizing::new(hex::encode(&bytes[..]));
             store(&key)?;
-            Ok(key)
+            Ok(key.to_string())
         }
         Err(e) => {
             log::error!("[keychain] failed to read database key: {}", e);
@@ -817,15 +988,6 @@ fn auth_store_token(token: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn auth_get_token() -> Result<Option<String>, String> {
-    match keyring_entry("auth_token")?.get_password() {
-        Ok(t) => Ok(Some(t)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-#[tauri::command]
 fn auth_clear_token() -> Result<(), String> {
     match keyring_entry("auth_token")?.delete_credential() {
         Ok(()) => Ok(()),
@@ -854,15 +1016,22 @@ fn store_api_key(app: AppHandle, state: State<'_, AppState>, provider: String, k
     after_key_change(&state, &provider, KeyChange::Stored, || respawn_or_stop(&app))
 }
 
-#[tauri::command]
-fn get_api_key(provider: String) -> Result<Option<String>, String> {
-    validate_provider(&provider)?;
+/// Host-only: the raw key goes to the sidecar's spawn env, never across IPC.
+fn read_api_key(provider: &str) -> Result<Option<String>, String> {
+    validate_provider(provider)?;
     let entry_name = format!("byok_{}", provider);
     match keyring_entry(&entry_name)?.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Whether the keychain holds a key for `provider`. The webview gets a
+/// boolean only, never the secret.
+#[tauri::command]
+fn has_api_key(provider: String) -> Result<bool, String> {
+    read_api_key(&provider).map(|key| key.is_some())
 }
 
 #[tauri::command]
@@ -928,7 +1097,19 @@ fn get_backend_mode(state: State<'_, AppState>) -> BackendMode {
 /// Ok(true) when the mode changed and the sidecar is restarting, Ok(false)
 /// when it was already in that mode and nothing happened.
 fn set_backend_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -> Result<bool, String> {
-    apply_mode(&state, parse_mode(&mode)?, || spawn_sidecar(&app))
+    apply_mode(&state, selectable_mode(&mode, BYOK_SELECTABLE)?, || spawn_sidecar(&app))
+}
+
+/// v1 ships Ollama-only: BYOK is selectable in dev builds only, matching
+/// SettingsView's BYOK_SELECTABLE. Enforced here, not just in the webview.
+const BYOK_SELECTABLE: bool = cfg!(debug_assertions);
+const BYOK_NOT_SELECTABLE: &str = "Your own key mode is not available in this version.";
+
+fn selectable_mode(mode: &str, byok_selectable: bool) -> Result<BackendMode, String> {
+    match parse_mode(mode)? {
+        BackendMode::Byok if !byok_selectable => Err(BYOK_NOT_SELECTABLE.to_string()),
+        parsed => Ok(parsed),
+    }
 }
 
 fn parse_mode(mode: &str) -> Result<BackendMode, String> {
@@ -1060,7 +1241,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
 
     let mode = state.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let byok_key = match mode {
-        BackendMode::Byok => get_api_key(BYOK_KEY_PROVIDER.to_string())?,
+        BackendMode::Byok => read_api_key(BYOK_KEY_PROVIDER)?,
         _ => None,
     };
     let mode_env = sidecar_mode_env(&mode, byok_key)?;
@@ -1072,7 +1253,8 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&data_dir)
         .map_err(|e| format!("failed to create app data dir: {}", e))?;
 
-    let db_key = database_key(&data_dir)?;
+    let (_, key_dir) = data_dirs(app)?;
+    let db_key = database_key(&data_dir, &key_dir)?;
     let sidecar_cmd = sidecar_command(app)?
         .args([
             "--port",
@@ -1085,7 +1267,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         // defeat the point of the secret. `--secret` stays available for
         // manual dev runs.
         .env("RUMBLE_SIDECAR_SECRET", &state.secret)
-        .env("RUMBLE_DB_KEY", &db_key)
+        .env("RUMBLE_DB_KEY", db_key.key.as_str())
         // Only the real spawn path sets this. `pnpm dev:sidecar` and pytest never
         // do, so a closed/redirected stdin there can't be mistaken for the host
         // dying.
@@ -1130,6 +1312,9 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                                         if st.set_port_if_current(generation, Some(p)) {
                                             log::info!("[sidecar] ready on port {}", p);
                                         }
+                                        if db_key.sealed {
+                                            retire_keychain_database_key(&db_key.key);
+                                        }
                                         port_confirmed = true;
                                     }
                                     Err(e) => {
@@ -1145,7 +1330,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                     }
                 }
                 CommandEvent::Stderr(line_bytes) => {
-                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key);
+                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key.key);
                 }
                 CommandEvent::Terminated(payload) => {
                     log::info!(
@@ -1463,15 +1648,6 @@ async fn delete_all_local_data(app: AppHandle) -> Result<bool, String> {
     }
 }
 
-/// Returns the shared secret for the one frontend path that talks to the
-/// sidecar directly (SSE streaming, which can't go through `api_call`).
-/// Kept separate from `sidecar_status` so the secret doesn't appear in
-/// routine status payloads that end up in devtools or log captures.
-#[tauri::command]
-fn sidecar_secret(state: State<'_, AppState>) -> String {
-    state.secret.clone()
-}
-
 #[tauri::command]
 async fn sidecar_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let mut status = sidecar_status_value(&state.http, state.sidecar_port(), &state.secret).await;
@@ -1545,6 +1721,30 @@ fn write_atomically(
     dest: &Path,
     write: impl FnOnce(&std::fs::File) -> Result<(), String>,
 ) -> Result<(), String> {
+    write_atomically_with(dest, std::fs::OpenOptions::new(), write)
+}
+
+/// Readable by its owner only (0600) on Unix from the moment the temp file exists.
+#[cfg(unix)]
+const SECRET_FILE_MODE: u32 = 0o600;
+
+/// `write_atomically` for a file holding key material.
+fn write_secret_atomically(
+    dest: &Path,
+    write: impl FnOnce(&std::fs::File) -> Result<(), String>,
+) -> Result<(), String> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, SECRET_FILE_MODE);
+    write_atomically_with(dest, options, write)
+}
+
+fn write_atomically_with(
+    dest: &Path,
+    mut options: std::fs::OpenOptions,
+    write: impl FnOnce(&std::fs::File) -> Result<(), String>,
+) -> Result<(), String> {
     let dir = dest.parent().unwrap_or_else(|| Path::new("."));
     let temp_name = format!(
         ".{}.{}.tmp",
@@ -1555,7 +1755,10 @@ fn write_atomically(
     );
     let temp_path = dir.join(temp_name);
 
-    let file = std::fs::File::create(&temp_path)
+    let file = options
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
         .map_err(|e| format!("failed to create temp file: {}", e))?;
     let result = write(&file).and_then(|()| {
         file.sync_all()
@@ -1855,6 +2058,7 @@ async fn extract_template(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_tls_crypto_provider();
     tauri::Builder::default()
         // First, so a second launch exits before any other plugin or setup runs: two
         // instances would share one data dir and could each mint a database key (#169).
@@ -1896,19 +2100,15 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // Filesystem
-            scan_folder,
-            move_to_trash,
             // API proxy
             api_call,
             extract_document,
             stream_message,
             // Auth / keychain
             auth_store_token,
-            auth_get_token,
             auth_clear_token,
             store_api_key,
-            get_api_key,
+            has_api_key,
             delete_api_key,
             // Backend mode
             get_backend_mode,
@@ -2000,7 +2200,7 @@ mod tests {
     fn make_state(mode: BackendMode, port: Option<u16>) -> AppState {
         AppState {
             mode: Mutex::new(mode),
-            http: Client::new(),
+            http: http_client(),
             sidecar_port: Mutex::new(port),
             sidecar_child: Mutex::new(None),
             sidecar_generation: Mutex::new(0),
@@ -2279,6 +2479,38 @@ mod tests {
         assert_eq!(secret, None);
     }
 
+    // --- set_backend_mode: BYOK only where it is selectable ---
+
+    #[test]
+    fn selectable_mode_refuses_byok_when_not_selectable() {
+        assert_eq!(selectable_mode("byok", false), Err(BYOK_NOT_SELECTABLE.to_string()));
+    }
+
+    #[test]
+    fn selectable_mode_allows_byok_only_when_selectable() {
+        assert_eq!(selectable_mode("byok", true), Ok(BackendMode::Byok));
+        assert_eq!(selectable_mode("ollama", false), Ok(BackendMode::Ollama));
+        assert_eq!(selectable_mode("nope", true), Err("unknown backend mode: nope".to_string()));
+    }
+
+    // --- IPC surface: no filesystem walk or raw secrets for the webview ---
+
+    #[test]
+    fn invoke_handler_exposes_no_home_filesystem_or_raw_secret_commands() {
+        let source = include_str!("lib.rs");
+        let start = source.find(concat!("generate_handler", "![")).unwrap();
+        let handlers = &source[start..start + source[start..].find("])").unwrap()];
+        for removed in ["scan_folder", "move_to_trash", "auth_get_token", "get_api_key", "sidecar_secret"] {
+            assert!(!handlers.contains(removed), "{} is still an IPC command", removed);
+        }
+        assert!(handlers.contains("has_api_key"));
+    }
+
+    #[test]
+    fn has_api_key_refuses_an_unknown_provider_before_touching_the_keychain() {
+        assert_eq!(has_api_key("evil".to_string()), Err("unknown provider: evil".to_string()));
+    }
+
     // --- parse_mode ---
 
     #[test]
@@ -2442,7 +2674,7 @@ mod tests {
     async fn sidecar_status_reports_health_asked_with_the_secret() {
         let server = health_server().await;
         let port = server.address().port();
-        let status = sidecar_status_value(&Client::new(), Some(port), "test-secret").await;
+        let status = sidecar_status_value(&http_client(), Some(port), "test-secret").await;
         assert_eq!(
             status,
             serde_json::json!({"running": true, "port": port, "health": {"status": "ok", "mode": "ollama"}})
@@ -2451,14 +2683,14 @@ mod tests {
 
     #[tokio::test]
     async fn sidecar_status_without_a_port_reports_not_running() {
-        let status = sidecar_status_value(&Client::new(), None, "test-secret").await;
+        let status = sidecar_status_value(&http_client(), None, "test-secret").await;
         assert_eq!(status, serde_json::json!({"running": false, "port": null}));
     }
 
     #[tokio::test]
     async fn the_spawn_health_poll_sends_the_secret() {
         let server = health_server().await;
-        let result = poll_health(&Client::new(), server.address().port(), "test-secret").await;
+        let result = poll_health(&http_client(), server.address().port(), "test-secret").await;
         assert_eq!(result, Ok(()));
     }
 
@@ -2493,81 +2725,6 @@ mod tests {
     #[test]
     fn backend_mode_invalid_string_errors() {
         let result: Result<BackendMode, _> = serde_json::from_str("\"invalid\"");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn file_info_serializes_to_json() {
-        let info = FileInfo {
-            path: "/tmp/test.txt".to_string(),
-            size: 1024,
-            modified: "2025-01-01 00:00:00".to_string(),
-        };
-        let json = serde_json::to_value(&info).unwrap();
-        assert_eq!(json["path"], "/tmp/test.txt");
-        assert_eq!(json["size"], 1024);
-        assert_eq!(json["modified"], "2025-01-01 00:00:00");
-    }
-
-    // --- scan_folder ---
-
-    fn home_tempdir() -> tempfile::TempDir {
-        let home = dirs::home_dir().expect("need $HOME for tests");
-        tempfile::tempdir_in(home).unwrap()
-    }
-
-    #[test]
-    fn scan_folder_empty_directory() {
-        let dir = home_tempdir();
-        let result = scan_folder(dir.path().to_string_lossy().to_string()).unwrap();
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn scan_folder_with_files() {
-        let dir = home_tempdir();
-        let file_path = dir.path().join("test.txt");
-        let mut f = std::fs::File::create(&file_path).unwrap();
-        f.write_all(b"hello world").unwrap();
-
-        let result = scan_folder(dir.path().to_string_lossy().to_string()).unwrap();
-        assert_eq!(result.len(), 1);
-        assert!(result[0].path.contains("test.txt"));
-        assert_eq!(result[0].size, 11); // "hello world" = 11 bytes
-        assert!(!result[0].modified.is_empty());
-    }
-
-    #[test]
-    fn scan_folder_nested_directories() {
-        let dir = home_tempdir();
-        let sub = dir.path().join("subdir");
-        std::fs::create_dir_all(&sub).unwrap();
-        std::fs::File::create(dir.path().join("root.txt")).unwrap();
-        std::fs::File::create(sub.join("nested.txt")).unwrap();
-
-        let result = scan_folder(dir.path().to_string_lossy().to_string()).unwrap();
-        assert_eq!(result.len(), 2);
-        let paths: Vec<&str> = result.iter().map(|f| f.path.as_str()).collect();
-        assert!(paths.iter().any(|p| p.contains("root.txt")));
-        assert!(paths.iter().any(|p| p.contains("nested.txt")));
-    }
-
-    #[test]
-    fn scan_folder_nonexistent_returns_error() {
-        let home = dirs::home_dir().expect("need $HOME");
-        let result = scan_folder(
-            home.join("nonexistent-rumble-test-dir-xyz")
-                .to_string_lossy()
-                .to_string(),
-        );
-        assert!(result.is_err());
-    }
-
-    // --- move_to_trash ---
-
-    #[test]
-    fn move_to_trash_nonexistent_file_errors() {
-        let result = move_to_trash("/tmp/nonexistent-rumble-test-file-xyz".to_string());
         assert!(result.is_err());
     }
 
@@ -2876,6 +3033,7 @@ mod tests {
             llm: Duration::from_secs(5),
         };
         // Both requests must override the client's own shorter default.
+        install_tls_crypto_provider();
         let http = Client::builder()
             .no_proxy()
             .timeout(Duration::from_millis(10))
@@ -2904,7 +3062,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/data", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"ok": true}));
@@ -2921,7 +3079,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items", server.uri());
         let result = make_http_request(&http, &url, "POST", Some(payload), None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"id": "1"}));
@@ -2936,7 +3094,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "PUT", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"updated": true}));
@@ -2951,7 +3109,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "PATCH", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"patched": true}));
@@ -2966,7 +3124,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "DELETE", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"deleted": true}));
@@ -2974,7 +3132,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_unsupported_method_returns_error() {
-        let http = Client::new();
+        let http = http_client();
         let result = make_http_request(&http, "http://localhost", "TRACE", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("unsupported HTTP method"));
@@ -2991,7 +3149,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/search", server.uri());
         let params = serde_json::json!({"foo": "bar", "n": 42});
         let result = make_http_request(&http, &url, "GET", None, Some(params), None, None, &REQUEST_TIMEOUTS).await;
@@ -3008,7 +3166,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/secure", server.uri());
         let result =
             make_http_request(&http, &url, "GET", None, None, Some("test-token"), None, &REQUEST_TIMEOUTS).await;
@@ -3025,7 +3183,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/open", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({"open": true}));
@@ -3041,7 +3199,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/missing", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         let err = result.unwrap_err();
@@ -3058,7 +3216,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/crash", server.uri());
         let result = make_http_request(&http, &url, "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
         let err = result.unwrap_err();
@@ -3068,7 +3226,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_connection_refused_returns_error() {
-        let http = Client::new();
+        let http = http_client();
         // Use a port that's almost certainly not listening
         let result =
             make_http_request(&http, "http://127.0.0.1:1", "GET", None, None, None, None, &REQUEST_TIMEOUTS).await;
@@ -3084,7 +3242,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let url = format!("{}/items/1", server.uri());
         let result = make_http_request(&http, &url, "DELETE", None, None, None, None, &REQUEST_TIMEOUTS).await;
         assert_eq!(result.unwrap(), serde_json::json!({}));
@@ -3124,7 +3282,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3148,7 +3306,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3176,7 +3334,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3202,7 +3360,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3230,7 +3388,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3258,7 +3416,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3284,7 +3442,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let http = Client::new();
+        let http = http_client();
         let result = post_extract_multipart(
             &http,
             &server.uri(),
@@ -3560,6 +3718,17 @@ mod tests {
     }
 
     #[test]
+    fn osrng_secret_is_minted_distinct() {
+        let first = resolve_with_no_entry(None).0.unwrap();
+        let second = resolve_with_no_entry(None).0.unwrap();
+        for key in [&first, &second] {
+            assert_eq!(key.len(), 64);
+            assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn a_missing_key_is_never_minted_over_an_encrypted_database() {
         let (result, stored) = resolve_with_no_entry(Some(&[0x5a; 4096]));
         assert_eq!((result, stored), (Err(DB_KEY_MISSING_MESSAGE.to_string()), vec![]));
@@ -3630,6 +3799,167 @@ mod tests {
         assert_eq!(result, Err(DB_KEY_UNREADABLE_MESSAGE.to_string()));
     }
 
+    // --- resolve_sealed_database_key ---
+
+    const OTHER_KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    fn not_found() -> std::io::Result<Vec<u8>> {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+
+    fn opens_to(key: &str) -> impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>, String> + '_ {
+        move |_| Ok(Zeroizing::new(key.as_bytes().to_vec()))
+    }
+
+    #[test]
+    fn a_sealed_key_is_used_without_touching_the_keychain() {
+        let key = resolve_sealed_database_key(
+            Ok(b"sealed".to_vec()),
+            opens_to(STORED_KEY),
+            || panic!("read the keychain"),
+            |_| panic!("sealed again"),
+        )
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, true));
+    }
+
+    #[test]
+    fn a_sealed_key_that_will_not_open_never_falls_back_to_the_keychain() {
+        let result = resolve_sealed_database_key(
+            Ok(b"sealed".to_vec()),
+            |_| Err("Secure Enclave open: interrupted".into()),
+            || panic!("fell back to the keychain"),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn a_sealed_file_that_cannot_be_read_never_falls_back_to_the_keychain() {
+        let result = resolve_sealed_database_key(
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            |_| panic!("opened"),
+            || panic!("fell back to the keychain"),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn a_sealed_key_that_opens_to_something_else_is_refused() {
+        let result = resolve_sealed_database_key(
+            Ok(b"sealed".to_vec()),
+            opens_to("not a database key"),
+            || panic!("fell back to the keychain"),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn the_keychain_key_is_sealed_exactly_as_it_is() {
+        let mut sealed = Vec::new();
+        let key = resolve_sealed_database_key(not_found(), |_| panic!("opened"), || Ok(STORED_KEY.to_string()), |key| {
+            sealed.push(key.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed, sealed), (STORED_KEY, true, vec![STORED_KEY.to_string()]));
+    }
+
+    #[test]
+    fn a_failed_seal_keeps_the_keychain_key_in_use_and_unretired() {
+        let key = resolve_sealed_database_key(
+            not_found(),
+            |_| panic!("opened"),
+            || Ok(STORED_KEY.to_string()),
+            |_| Err("no hardware key, and software keys are not enabled".into()),
+        )
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, false));
+    }
+
+    #[test]
+    fn a_keychain_refusal_seals_nothing() {
+        let result = resolve_sealed_database_key(
+            not_found(),
+            |_| panic!("opened"),
+            || Err(DB_KEY_MISSING_MESSAGE.into()),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_MISSING_MESSAGE.to_string()));
+    }
+
+    #[test]
+    fn a_missing_key_over_an_encrypted_database_is_never_minted_or_sealed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(DB_MAIN_FILE), [0x5a; 4096]).unwrap();
+        let result = resolve_sealed_database_key(
+            not_found(),
+            |_| panic!("opened"),
+            || resolve_database_key(Err(keyring::Error::NoEntry), dir.path(), |_| panic!("stored a key")),
+            |_| panic!("sealed a key"),
+        );
+        assert_eq!(result.err(), Some(DB_KEY_MISSING_MESSAGE.to_string()));
+    }
+
+    /// Every Apple Silicon Mac has a Secure Enclave.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn a_database_key_sealed_by_the_secure_enclave_reopens_on_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys").join(SEALED_DB_KEY_FILE);
+        seal_database_key(STORED_KEY, &path).unwrap();
+        let key = resolve_sealed_database_key(
+            std::fs::read(&path),
+            |sealed| keywrap::open(sealed).map(|(_, key)| key),
+            || panic!("read the keychain"),
+            |_| panic!("sealed again"),
+        )
+        .unwrap();
+        assert_eq!((key.key.as_str(), key.sealed), (STORED_KEY, true));
+    }
+
+    #[test]
+    fn a_sealed_file_is_resolved_without_opening_the_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SEALED_DB_KEY_FILE), b"not a sealed key").unwrap();
+        let result = database_key_with(dir.path(), dir.path(), || panic!("opened the keychain"));
+        assert_eq!(result.err(), Some(DB_KEY_UNREADABLE_MESSAGE.to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_file_is_owner_only_from_creation() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(SEALED_DB_KEY_FILE);
+        let mut mode_while_writing = 0;
+        write_secret_atomically(&dest, |file| {
+            mode_while_writing = file.metadata().unwrap().permissions().mode() & 0o777;
+            Ok(())
+        })
+        .unwrap();
+        let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode_while_writing, mode), (0o600, 0o600));
+    }
+
+    #[test]
+    fn the_keychain_copy_is_retired_only_when_it_is_the_key_in_use() {
+        assert!(keychain_copy_is_retirable(Ok(STORED_KEY.to_string()), STORED_KEY));
+        assert!(!keychain_copy_is_retirable(Ok(OTHER_KEY.to_string()), STORED_KEY));
+        assert!(!keychain_copy_is_retirable(Err(keyring::Error::NoEntry), STORED_KEY));
+    }
+
+    #[test]
+    fn the_sealed_key_lives_beside_settings_in_the_local_data_dir_not_with_the_database() {
+        assert!(!DB_FILES.contains(&SEALED_DB_KEY_FILE));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SEALED_DB_KEY_FILE), b"sealed").unwrap();
+        delete_local_data_files(dir.path()).unwrap();
+        assert!(dir.path().join(SEALED_DB_KEY_FILE).exists(), "deleting local data removed the sealed key");
+    }
+
     #[tokio::test]
     async fn delete_may_proceed_when_no_sidecar_was_spawned() {
         let dir = tempfile::tempdir().unwrap();
@@ -3684,7 +4014,7 @@ mod tests {
             .await;
         let mut deltas = Vec::new();
         let result = relay_sse(
-            &Client::new(),
+            &http_client(),
             &format!("{}/chats/c/stream", server.uri()),
             "test-secret",
             serde_json::json!({"text": "hi"}),
@@ -3854,7 +4184,7 @@ mod tests {
         let url = slow_sse_server(chunks);
 
         let result =
-            relay_sse(&Client::new(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
+            relay_sse(&http_client(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
 
         assert_eq!(result.unwrap(), "01234");
     }
@@ -3867,7 +4197,7 @@ mod tests {
         ]);
 
         let result =
-            relay_sse(&Client::new(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
+            relay_sse(&http_client(), &url, "s", serde_json::json!({}), &TEST_TIMEOUTS, |_| Ok(())).await;
 
         assert_eq!(result.unwrap_err(), STREAM_IDLE_MESSAGE);
     }
@@ -3906,41 +4236,6 @@ mod tests {
             serde_json::to_value(StreamEvent::Error("e".into())).unwrap(),
             serde_json::json!({"type": "error", "value": "e"})
         );
-    }
-
-    // --- validate_user_path ---
-
-    #[test]
-    fn validate_user_path_accepts_home_subdir() {
-        let home = dirs::home_dir().expect("need $HOME");
-        let dir = tempfile::tempdir_in(&home).unwrap();
-        let result = validate_user_path(&dir.path().to_string_lossy());
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn validate_user_path_rejects_etc_passwd() {
-        let result = validate_user_path("/etc/passwd");
-        assert!(result.is_err());
-        assert!(
-            result.unwrap_err().contains("outside allowed directories"),
-            "should reject /etc/passwd"
-        );
-    }
-
-    #[test]
-    fn validate_user_path_rejects_traversal() {
-        let home = dirs::home_dir().expect("need $HOME");
-        let traversal = format!("{}/../../../etc/passwd", home.display());
-        let result = validate_user_path(&traversal);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn validate_user_path_rejects_nonexistent() {
-        let result = validate_user_path("/nonexistent/path/xyz");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("invalid path"));
     }
 
     fn settings_with_templates_path(path: &str) -> Settings {
@@ -4065,5 +4360,206 @@ mod tests {
         file.set_len(MAX_UPLOAD_BYTES as u64 + 1).unwrap();
         let err = template_bytes(dir.path(), "huge.pdf").unwrap_err();
         assert!(err.contains("upload limit"), "{err}");
+    }
+
+    // --- TLS provider (rustls + aws-lc-rs + DPI fallback) ---
+
+    fn client_hello_bytes(disable_pq: bool) -> Vec<u8> {
+        use std::sync::Arc;
+        let provider = Arc::new(tls_crypto_provider(disable_pq));
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let server_name = rustls::pki_types::ServerName::try_from("api.elefant.com").unwrap();
+        let mut conn = rustls::ClientConnection::new(Arc::new(config), server_name).unwrap();
+        let mut out = Vec::new();
+        conn.write_tls(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn tls_default_provider_prefers_x25519mlkem768_and_tls13() {
+        let provider = tls_crypto_provider(false);
+        let group_names: Vec<rustls::NamedGroup> =
+            provider.kx_groups.iter().map(|g| g.name()).collect();
+        assert_eq!(
+            group_names.first(),
+            Some(&rustls::NamedGroup::X25519MLKEM768),
+            "default provider must prefer X25519MLKEM768, got {group_names:?}"
+        );
+        assert!(group_names.contains(&rustls::NamedGroup::X25519));
+        assert!(group_names.contains(&rustls::NamedGroup::secp256r1));
+        assert!(
+            provider
+                .cipher_suites
+                .iter()
+                .any(|cs| cs.version() == &rustls::version::TLS13),
+            "default provider must include TLS 1.3 cipher suites"
+        );
+        assert_eq!(
+            provider.cipher_suites.first().map(|cs| cs.version()),
+            Some(&rustls::version::TLS13),
+            "default provider must prefer TLS 1.3 cipher suites"
+        );
+    }
+
+    #[test]
+    fn tls_disable_pq_strips_post_quantum_kx_groups() {
+        let provider = tls_crypto_provider(true);
+        let group_names: Vec<rustls::NamedGroup> =
+            provider.kx_groups.iter().map(|g| g.name()).collect();
+        assert!(!group_names.is_empty());
+        assert!(
+            group_names.iter().all(|g| !is_pq_kx_group(*g)),
+            "PQ kx groups must be stripped when disabled, got {group_names:?}"
+        );
+        assert_eq!(group_names.first(), Some(&rustls::NamedGroup::X25519));
+        assert!(
+            provider
+                .cipher_suites
+                .iter()
+                .any(|cs| cs.version() == &rustls::version::TLS13),
+            "TLS 1.3 cipher suites must remain enabled when PQ kx is disabled"
+        );
+    }
+
+    #[test]
+    fn tls_disable_pq_env_parsing_only_enables_on_one() {
+        assert!(tls_disable_pq_from_value(Some("1")));
+        assert!(tls_disable_pq_from_value(Some(" 1 ")));
+        for val in [None, Some(""), Some("0"), Some("false"), Some("true"), Some("yes")] {
+            assert!(!tls_disable_pq_from_value(val), "unexpected true for {val:?}");
+        }
+    }
+
+    #[test]
+    fn tls_client_hello_offers_x25519mlkem768_by_default_and_omits_when_pq_disabled() {
+        let pq_id = u16::from(rustls::NamedGroup::X25519MLKEM768).to_be_bytes();
+
+        let pq_hello = client_hello_bytes(false);
+        assert!(
+            pq_hello.windows(2).any(|w| w == pq_id),
+            "default ClientHello must offer X25519MLKEM768 (0x11ec)"
+        );
+        assert!(
+            pq_hello.len() > 1200,
+            "default ClientHello should include ML-KEM-768 key share, got {} bytes",
+            pq_hello.len()
+        );
+
+        let classical_hello = client_hello_bytes(true);
+        assert!(
+            !classical_hello.windows(2).any(|w| w == pq_id),
+            "DPI fallback ClientHello must omit X25519MLKEM768 (0x11ec)"
+        );
+        assert!(
+            classical_hello.len() < 600,
+            "DPI fallback ClientHello should fit in a single TCP segment, got {} bytes",
+            classical_hello.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_http_client_sends_pq_client_hello_and_warns_on_tls_failure() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() >= 5 {
+                    let record_len = u16::from_be_bytes([buf[3], buf[4]]) as usize;
+                    if buf.len() >= 5 + record_len {
+                        break;
+                    }
+                }
+            }
+            // Reply with plaintext HTTP so rustls aborts with a real TLS protocol error.
+            let _ = socket.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+            buf
+        });
+
+        let err = http_client()
+            .get(format!("https://127.0.0.1:{port}/ping"))
+            .send()
+            .await
+            .unwrap_err();
+        let hello = server.await.unwrap();
+
+        let pq_id = u16::from(rustls::NamedGroup::X25519MLKEM768).to_be_bytes();
+        assert_eq!(hello.first().copied(), Some(0x16), "expected TLS handshake record");
+        assert!(
+            hello.windows(2).any(|w| w == pq_id),
+            "http_client() ClientHello must offer X25519MLKEM768 (0x11ec)"
+        );
+
+        assert!(is_tls_error(&err), "expected rustls error in chain: {err:?}");
+        let warning = tls_failure_warning(&err, false)
+            .expect("TLS failure must emit a DPI fallback warning when PQ is enabled");
+        assert!(
+            warning.contains("RUMBLE_TLS_DISABLE_PQ=1"),
+            "warning must name RUMBLE_TLS_DISABLE_PQ=1, got: {warning}"
+        );
+        assert!(
+            tls_failure_warning(&err, true).is_none(),
+            "warning should be suppressed when RUMBLE_TLS_DISABLE_PQ=1 is already active"
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_dpi_handshake_eof_triggers_fallback_warning() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            // Read the ClientHello first so closing the socket sends a clean FIN
+            // (tls handshake eof) rather than an OS RST for unread bytes.
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            drop(socket);
+        });
+
+        let err = http_client()
+            .get(format!("https://127.0.0.1:{port}/ping"))
+            .send()
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+
+        let warning = tls_failure_warning(&err, false)
+            .expect("TLS handshake EOF must emit DPI fallback warning");
+        assert!(
+            warning.contains("RUMBLE_TLS_DISABLE_PQ=1"),
+            "warning must name RUMBLE_TLS_DISABLE_PQ=1, got: {warning}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_plain_http_connect_error_does_not_emit_tls_warning() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let err = http_client()
+            .get(format!("http://127.0.0.1:{port}/ping"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(
+            tls_failure_warning(&err, false).is_none(),
+            "plain HTTP connection refusal must not emit a TLS DPI warning"
+        );
     }
 }

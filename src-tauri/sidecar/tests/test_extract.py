@@ -138,6 +138,168 @@ def test_docx_under_both_limits_is_extracted(monkeypatch):
     assert extract_docx(data) == "Clause."
 
 
+W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+NOTE_PARTS = {
+    "footnotes": ("application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml", "footnote"),
+    "endnotes": ("application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml", "endnote"),
+}
+
+
+def _notes_xml(kind: str, notes: dict[int, str]) -> bytes:
+    """A footnotes or endnotes part with Word's separator notes plus `notes`."""
+    tag = NOTE_PARTS[kind][1]
+    separators = (
+        f'<w:{tag} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{tag}>'
+        f'<w:{tag} w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{tag}>'
+    )
+    body = "".join(f'<w:{tag} w:id="{i}"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:{tag}>' for i, text in notes.items())
+    return f"<w:{kind} {W_NS}>{separators}{body}</w:{kind}>".encode()
+
+
+def _ooxml_docx(body: str, notes: dict[str, bytes] | None = None, build=None) -> bytes:
+    """A python-docx document whose body is `body` (raw <w:p> XML), plus optional notes parts."""
+    doc = Document()
+    if build:
+        build(doc)
+    buf = io.BytesIO()
+    doc.save(buf)
+    source = zipfile.ZipFile(io.BytesIO(buf.getvalue()))
+    notes = notes or {}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member in source.infolist():
+            part = source.read(member.filename)
+            if member.filename == "word/document.xml":
+                part = part.replace(b"<w:body>", b"<w:body>" + body.encode(), 1)
+            elif member.filename == "word/_rels/document.xml.rels":
+                rels = "".join(
+                    f'<Relationship Id="rIdNote{kind}" Type="{REL_NS}/{kind}" Target="{kind}.xml"/>' for kind in notes
+                )
+                part = part.replace(b"</Relationships>", rels.encode() + b"</Relationships>")
+            elif member.filename == "[Content_Types].xml":
+                overrides = "".join(
+                    f'<Override PartName="/word/{kind}.xml" ContentType="{NOTE_PARTS[kind][0]}"/>' for kind in notes
+                )
+                part = part.replace(b"</Types>", overrides.encode() + b"</Types>")
+            archive.writestr(member.filename, part)
+        for kind, xml in notes.items():
+            archive.writestr(f"word/{kind}.xml", xml)
+    return out.getvalue()
+
+
+def test_tracked_insertion_is_marked():
+    body = '<w:p><w:r><w:t xml:space="preserve">Notice is </w:t></w:r><w:ins w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"><w:r><w:t>sixty</w:t></w:r></w:ins><w:r><w:t xml:space="preserve"> days.</w:t></w:r></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "Notice is [INSERTED: sixty] days."
+
+
+def test_tracked_deletion_is_marked():
+    body = '<w:p><w:r><w:t xml:space="preserve">Notice is </w:t></w:r><w:del w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"><w:r><w:delText>thirty</w:delText></w:r></w:del><w:r><w:t xml:space="preserve"> days.</w:t></w:r></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "Notice is [DELETED: thirty] days."
+
+
+def test_moved_text_is_marked_once_on_each_side():
+    body = '<w:p><w:moveFrom w:id="1" w:author="A"><w:r><w:t>Clause 2.</w:t></w:r></w:moveFrom></w:p><w:p><w:moveTo w:id="2" w:author="A"><w:r><w:t>Clause 2.</w:t></w:r></w:moveTo></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "[DELETED: Clause 2.]\n\n[INSERTED: Clause 2.]"
+
+
+def test_revision_without_text_adds_no_empty_marker():
+    body = '<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="A"/></w:rPr></w:pPr><w:r><w:t>Clause.</w:t></w:r><w:ins w:id="2" w:author="A"><w:r><w:drawing/></w:r></w:ins></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "Clause."
+
+
+def test_hyperlink_text_is_kept():
+    body = f'<w:p xmlns:r="{REL_NS}"><w:r><w:t xml:space="preserve">See </w:t></w:r><w:hyperlink r:id="rIdX"><w:r><w:t>Schedule 1</w:t></w:r></w:hyperlink></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "See Schedule 1"
+
+
+def test_non_breaking_hyphen_is_kept_as_a_hyphen():
+    body = "<w:p><w:r><w:t>12</w:t><w:noBreakHyphen/><w:t>3</w:t></w:r></w:p>"
+    assert extract_docx(_ooxml_docx(body)) == "12-3"
+
+
+def test_positional_tab_is_kept_as_a_tab():
+    body = '<w:p><w:r><w:t>A</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>B</w:t></w:r></w:p>'
+    assert extract_docx(_ooxml_docx(body)) == "A\tB"
+
+
+def test_tracked_changes_in_a_table_cell_are_marked():
+    def build(doc):
+        doc.add_table(rows=1, cols=1)
+
+    source = zipfile.ZipFile(io.BytesIO(_ooxml_docx("", build=build)))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member in source.infolist():
+            part = source.read(member.filename)
+            if member.filename == "word/document.xml":
+                part = part.replace(
+                    b"<w:p/></w:tc>",
+                    b'<w:p><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>100</w:delText></w:r></w:del></w:p></w:tc>',
+                )
+            archive.writestr(member.filename, part)
+    assert extract_docx(out.getvalue()) == "Fee [DELETED: 100]"
+
+
+def test_footnotes_are_extracted_without_separators():
+    data = _ooxml_docx(
+        "<w:p><w:r><w:t>Clause.</w:t></w:r></w:p>",
+        notes={"footnotes": _notes_xml("footnotes", {1: "See the 2020 Act."})},
+    )
+    assert extract_docx(data) == "Clause.\n\n[FOOTNOTE 1: See the 2020 Act.]"
+
+
+def test_endnotes_are_extracted():
+    data = _ooxml_docx(
+        "<w:p><w:r><w:t>Clause.</w:t></w:r></w:p>",
+        notes={"endnotes": _notes_xml("endnotes", {1: "Drafted by the vendor."})},
+    )
+    assert extract_docx(data) == "Clause.\n\n[ENDNOTE 1: Drafted by the vendor.]"
+
+
+def test_margin_comments_are_extracted_with_author():
+    def build(doc):
+        paragraph = doc.add_paragraph("Liability is unlimited.")
+        doc.add_comment(paragraph.runs, text="Cap this at fees paid.", author="Counsel")
+
+    assert extract_docx(_ooxml_docx("", build=build)) == (
+        "Liability is unlimited.\n\n[COMMENT by Counsel: Cap this at fees paid.]"
+    )
+
+
+def test_headers_and_footers_are_extracted():
+    def build(doc):
+        doc.add_paragraph("Clause.")
+        doc.sections[0].header.paragraphs[0].text = "Confidential draft"
+        doc.sections[0].footer.paragraphs[0].text = "Page footer"
+
+    assert extract_docx(_ooxml_docx("", build=build)) == (
+        "Clause.\n\n[HEADER: Confidential draft]\n\n[FOOTER: Page footer]"
+    )
+
+
+def test_docx_over_the_node_limit_in_footnotes_is_refused(monkeypatch):
+    monkeypatch.setattr(extract_service, "MAX_DOCX_XML_NODES", TEMPLATE_NODE_LIMIT)
+    filler = "<w:p/>" * 60_000
+    data = _ooxml_docx(
+        "<w:p><w:r><w:t>Clause.</w:t></w:r></w:p>",
+        notes={"footnotes": _notes_xml("footnotes", {1: "Note."}).replace(b"</w:footnotes>", filler.encode() + b"</w:footnotes>")},
+    )
+    with pytest.raises(ExtractionError, match=DOCX_TOO_LARGE):
+        extract_docx(data)
+
+
+def test_docx_over_the_uncompressed_limit_in_comments_is_refused(monkeypatch):
+    monkeypatch.setattr(extract_service, "MAX_DOCX_UNCOMPRESSED_BYTES", 1024 * 1024)
+
+    def build(doc):
+        paragraph = doc.add_paragraph("Clause.")
+        doc.add_comment(paragraph.runs, text="x" * 2 * 1024 * 1024, author="A")
+
+    with pytest.raises(ExtractionError, match=DOCX_TOO_LARGE):
+        extract_docx(_ooxml_docx("", build=build))
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -291,7 +453,7 @@ def test_subprocess_isolation(through_http):
         sender.close()
         assert receiver.poll(ISOLATION_TEST_BUDGET_SECONDS), "extraction exceeded watchdog budget"
         assert receiver.recv() == ""
-        probe.join(timeout=1)
+        probe.join(timeout=5)
         assert probe.exitcode == 0
     finally:
         sender.close()

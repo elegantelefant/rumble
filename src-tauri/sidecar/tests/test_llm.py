@@ -4,9 +4,21 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from pydantic_ai.models.anthropic import AnthropicModel
+from pydantic_ai.models.openai import OpenAIModel
 
 from services import llm
 from tests.conftest import CHAT_COMPLETION
+
+ANTHROPIC_MESSAGE = {
+    "id": "msg_test",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-4-6",
+    "content": [{"type": "text", "text": "anthropic reply"}],
+    "stop_reason": "end_turn",
+    "usage": {"input_tokens": 5, "output_tokens": 3},
+}
 
 
 def _mock_provider(monkeypatch):
@@ -258,3 +270,151 @@ async def test_byok_mode_sends_to_public_openai_host_despite_openai_base_url(mon
         "Bearer byok-key",
         False,
     )
+
+
+async def test_byok_anthropic_model_routes_to_public_anthropic_host(monkeypatch, hostile_env):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.setenv("BYOK_ANTHROPIC_API_KEY", "byok-anthropic-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", hostile_env.url)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "env-anthropic-token")
+    _never_resolve_ollama_model(monkeypatch)
+    sent: list[httpx.Request] = []
+
+    def _record(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=ANTHROPIC_MESSAGE)
+
+    monkeypatch.setattr(
+        llm, "cached_async_http_client", lambda provider: httpx.AsyncClient(transport=httpx.MockTransport(_record))
+    )
+
+    agent = await llm._build_agent(model_name="claude-sonnet-4-6")
+    result = await agent.run("hi")
+
+    assert isinstance(agent.model, AnthropicModel)
+    assert result.output == "anthropic reply"
+    assert str(sent[0].url).startswith("https://api.anthropic.com/v1/messages")
+    assert sent[0].headers["x-api-key"] == "byok-anthropic-key"
+    assert "authorization" not in sent[0].headers
+    assert hostile_env.requests == []
+
+
+async def test_byok_routes_openai_and_anthropic_with_provider_specific_keys(monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.setenv("BYOK_OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("BYOK_ANTHROPIC_API_KEY", "anthropic-key")
+    monkeypatch.delenv("BYOK_API_KEY", raising=False)
+    _never_resolve_ollama_model(monkeypatch)
+
+    openai_agent = await llm._build_agent(model_name="gpt-4o")
+    anthropic_agent = await llm._build_agent(model_name="claude-sonnet-4-6")
+
+    assert isinstance(openai_agent.model, OpenAIModel)
+    assert openai_agent.model.client.api_key == "openai-key"
+    assert str(openai_agent.model.client.base_url).rstrip("/") == "https://api.openai.com/v1"
+
+    assert isinstance(anthropic_agent.model, AnthropicModel)
+    assert anthropic_agent.model.client.api_key == "anthropic-key"
+    assert str(anthropic_agent.model.client.base_url).rstrip("/") == "https://api.anthropic.com"
+
+
+async def test_byok_defaults_to_anthropic_when_only_anthropic_key_is_set(monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.delenv("BYOK_API_KEY", raising=False)
+    monkeypatch.delenv("BYOK_OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("BYOK_ANTHROPIC_API_KEY", "anthropic-only-key")
+    _never_resolve_ollama_model(monkeypatch)
+
+    agent = await llm._build_agent()
+
+    assert isinstance(agent.model, AnthropicModel)
+    assert agent.model.model_name == llm.DEFAULT_ANTHROPIC_MODEL
+    assert agent.model.client.api_key == "anthropic-only-key"
+
+
+async def test_byok_anthropic_ignores_inherited_anthropic_api_key(monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.delenv("BYOK_API_KEY", raising=False)
+    monkeypatch.delenv("BYOK_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "inherited-env-key")
+    _never_resolve_ollama_model(monkeypatch)
+
+    with pytest.raises(ValueError, match="anthropic"):
+        await llm._build_agent(model_name="claude-sonnet-4-6")
+
+
+async def test_models_endpoint_reflects_configured_byok_provider(client, monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.delenv("BYOK_API_KEY", raising=False)
+    monkeypatch.delenv("BYOK_OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("BYOK_ANTHROPIC_API_KEY", "anthropic-only-key")
+
+    ant_models = (await client.get("/models")).json()["models"]
+    assert [(m["id"], m["provider"], m["default"]) for m in ant_models] == [
+        ("claude-sonnet-4-6", "anthropic", True),
+    ]
+
+    monkeypatch.delenv("BYOK_ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("BYOK_OPENAI_API_KEY", "openai-only-key")
+
+    oai_models = (await client.get("/models")).json()["models"]
+    assert [(m["id"], m["provider"], m["default"]) for m in oai_models] == [
+        ("gpt-4o-mini", "openai", True),
+        ("gpt-4o", "openai", False),
+    ]
+
+    monkeypatch.setenv("BYOK_ANTHROPIC_API_KEY", "anthropic-key")
+
+    both_models = (await client.get("/models")).json()["models"]
+    assert [(m["id"], m["provider"], m["default"]) for m in both_models] == [
+        ("gpt-4o-mini", "openai", True),
+        ("gpt-4o", "openai", False),
+        ("claude-sonnet-4-6", "anthropic", False),
+    ]
+
+
+async def test_byok_api_key_is_openai_only_and_refuses_anthropic_without_http(client, monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.setenv("BYOK_API_KEY", "sk-openai-only")
+    monkeypatch.delenv("BYOK_OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("BYOK_ANTHROPIC_API_KEY", raising=False)
+    _never_resolve_ollama_model(monkeypatch)
+    sent: list[httpx.Request] = []
+
+    def _forbid_http(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        raise AssertionError(f"unexpected HTTP call to {request.url}")
+
+    monkeypatch.setattr(
+        llm, "cached_async_http_client", lambda provider: httpx.AsyncClient(transport=httpx.MockTransport(_forbid_http))
+    )
+
+    models = (await client.get("/models")).json()["models"]
+    assert models
+    assert all(m["provider"] != "anthropic" for m in models)
+    assert [(m["id"], m["provider"], m["default"]) for m in models] == [
+        ("gpt-4o-mini", "openai", True),
+        ("gpt-4o", "openai", False),
+    ]
+
+    for model_name in ("claude-sonnet-4-6", "claude-3-5-sonnet"):
+        with pytest.raises(ValueError, match="byok mode requires an API key for anthropic"):
+            agent = await llm._build_agent(model_name=model_name)
+            await agent.run("hi")
+    assert sent == []
+
+
+async def test_byok_unknown_model_name_routes_to_openai(monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    monkeypatch.setenv("BYOK_API_KEY", "openai-key")
+    monkeypatch.delenv("BYOK_OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("BYOK_ANTHROPIC_API_KEY", raising=False)
+    _never_resolve_ollama_model(monkeypatch)
+
+    agent = await llm._build_agent(model_name="custom-openai-compatible-model")
+
+    assert isinstance(agent.model, OpenAIModel)
+    assert agent.model.model_name == "custom-openai-compatible-model"
+    assert agent.model.client.api_key == "openai-key"
+    assert str(agent.model.client.base_url).rstrip("/") == "https://api.openai.com/v1"

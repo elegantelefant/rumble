@@ -4,7 +4,7 @@
 import httpx
 from fastapi import APIRouter
 
-from services import mode as mode_service
+from services import llm, mode as mode_service
 
 router = APIRouter(tags=["health"])
 
@@ -43,14 +43,7 @@ async def list_models() -> dict:
     current = _current_mode()
 
     if current == "byok":
-        # Return static BYOK model list
-        return {
-            "models": [
-                {"id": "gpt-4o-mini", "provider": "openai", "name": "GPT-4o Mini", "default": True},
-                {"id": "gpt-4o", "provider": "openai", "name": "GPT-4o", "default": False},
-                {"id": "claude-sonnet-4-6", "provider": "anthropic", "name": "Claude Sonnet 4.6", "default": False},
-            ]
-        }
+        return {"models": llm.byok_models()}
 
     # Ollama mode: query local models, filtering out cloud models
     try:

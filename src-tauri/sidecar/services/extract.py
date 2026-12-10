@@ -1,5 +1,5 @@
 # ABOUTME: Text extraction from uploaded documents for the review path.
-# ABOUTME: Handles PDF and DOCX; fails honestly when there is no text layer.
+# ABOUTME: Handles PDF and DOCX (with tracked changes, comments, notes, headers and footers); fails honestly when there is no text layer.
 
 import io
 import logging
@@ -9,7 +9,8 @@ from collections.abc import Callable
 from multiprocessing.connection import Connection
 
 from docx import Document
-from docx.table import _Cell
+from docx.oxml.ns import qn
+from docx.oxml.parser import parse_xml
 from pypdf import PasswordType, PdfReader
 
 logger = logging.getLogger(__name__)
@@ -96,20 +97,88 @@ def _docx_over_limit(archive: zipfile.ZipFile) -> str | None:
     return f"{nodes} XML elements and attributes" if nodes > MAX_DOCX_XML_NODES else None
 
 
+# Tracked changes are shown, not resolved: a reviewer needs to see the redline.
+_REVISION_LABELS = {
+    qn("w:ins"): "INSERTED",
+    qn("w:moveTo"): "INSERTED",
+    qn("w:del"): "DELETED",
+    qn("w:moveFrom"): "DELETED",
+}
+# Inline wrappers whose runs are document text. Anything else (properties,
+# drawings, field codes) is skipped, as python-docx's own Paragraph.text does.
+_RUN_CONTAINERS = {
+    qn(tag)
+    for tag in ("w:r", "w:hyperlink", "w:smartTag", "w:sdt", "w:sdtContent", "w:customXml", "w:fldSimple")
+}
+_TEXT_TAGS = {qn("w:t"), qn("w:delText")}
+_BREAK_TAGS = {qn("w:br"), qn("w:cr")}
+# Run children that stand for one character, as python-docx's Run.text reads them.
+_CHAR_TAGS = {
+    qn("w:tab"): "\t",
+    qn("w:ptab"): "\t",
+    qn("w:noBreakHyphen"): "-",
+}
+_NOTE_PARTS = {"/word/footnotes.xml": "FOOTNOTE", "/word/endnotes.xml": "ENDNOTE"}
+
+
+def _inline_text(element) -> str:
+    out = []
+    for child in element:
+        if child.tag in _TEXT_TAGS:
+            out.append(child.text or "")
+        elif child.tag in _CHAR_TAGS:
+            out.append(_CHAR_TAGS[child.tag])
+        elif child.tag in _BREAK_TAGS:
+            out.append("\n")
+        elif child.tag in _REVISION_LABELS:
+            if text := _inline_text(child):
+                out.append(f"[{_REVISION_LABELS[child.tag]}: {text}]")
+        elif child.tag in _RUN_CONTAINERS:
+            out.append(_inline_text(child))
+    return "".join(out)
+
+
+def _paragraphs_text(element) -> str:
+    """The element's direct paragraphs, one per line, empty ones dropped."""
+    return "\n".join(text for p in element.iterchildren(qn("w:p")) if (text := _inline_text(p)).strip())
+
+
+def _notes(root, label: str) -> list[str]:
+    # Word's separator notes hold no text, so the text check drops them.
+    return [f"[{label} {note.get(qn('w:id'))}: {text}]" for note in root if (text := _paragraphs_text(note))]
+
+
 def _docx_parts(data: bytes) -> list[str]:
     document = Document(io.BytesIO(data))
-    parts = [p.text for p in document.paragraphs if p.text.strip()]
+    body = document.element.body
+    parts = [text for p in body.iterchildren(qn("w:p")) if (text := _inline_text(p)).strip()]
 
-    for table in document.tables:
-        for row in table.rows:
-            # The row's own <w:tc> cells, not row.cells: that repeats a cell once
-            # per grid column it spans and walks up the table for each vertically
-            # merged one, so a crafted gridSpan ran past the host timeout (and
-            # merged text came out repeated).
-            cells = [text for tc in row._tr.tc_lst if (text := _Cell(tc, table).text.strip())]
+    for table in body.iterchildren(qn("w:tbl")):
+        for tr in table.iterchildren(qn("w:tr")):
+            # The row's own <w:tc> cells, not python-docx's row.cells: that repeats
+            # a cell once per grid column it spans and walks up the table for each
+            # vertically merged one, so a crafted gridSpan ran past the host
+            # timeout (and merged text came out repeated).
+            cells = [text for tc in tr.iterchildren(qn("w:tc")) if (text := _paragraphs_text(tc).strip())]
             if cells:
                 parts.append(" | ".join(cells))
-    return parts
+
+    # Each related part once, in relationship order. The archive's size and node
+    # bounds were checked before Document() inflated any of these.
+    headers, footers, notes, comments = [], [], [], []
+    for part in document.part.package.iter_parts():
+        name = str(part.partname)
+        if name.startswith("/word/header") and (text := _paragraphs_text(parse_xml(part.blob))):
+            headers.append(f"[HEADER: {text}]")
+        elif name.startswith("/word/footer") and (text := _paragraphs_text(parse_xml(part.blob))):
+            footers.append(f"[FOOTER: {text}]")
+        elif name in _NOTE_PARTS:
+            notes.extend(_notes(parse_xml(part.blob), _NOTE_PARTS[name]))
+        elif name == "/word/comments.xml":
+            for comment in parse_xml(part.blob).iterchildren(qn("w:comment")):
+                if text := _paragraphs_text(comment):
+                    comments.append(f"[COMMENT by {comment.get(qn('w:author')) or 'unknown'}: {text}]")
+    return parts + headers + footers + notes + comments
 
 
 def extract_docx(data: bytes) -> str:

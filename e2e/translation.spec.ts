@@ -18,9 +18,10 @@ test.describe("Translation", () => {
     await expect(page.locator("main aside button")).toHaveCount(0);
   });
 
-  test("language selectors are present", async ({ page }) => {
-    await expect(page.getByText("Source language")).toBeVisible();
+  test("only target language selector is present", async ({ page }) => {
     await expect(page.getByText("Target language")).toBeVisible();
+    await expect(page.getByText("Source language")).not.toBeVisible();
+    await expect(page.getByLabel("Model")).not.toBeVisible();
   });
 
   test("source and translation text areas are present", async ({ page }) => {

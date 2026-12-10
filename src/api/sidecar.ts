@@ -8,6 +8,8 @@ import type { ClarifyRequest } from "./models/clarifyRequest";
 import type { ClarifyResponse } from "./models/clarifyResponse";
 import type { DraftRequest } from "./models/draftRequest";
 import type { JobCreatedResponse } from "./models/jobCreatedResponse";
+import type { JobListResponse } from "./models/jobListResponse";
+import type { JobResponse } from "./models/jobResponse";
 import type { JobResultResponse } from "./models/jobResultResponse";
 import type { ResearchRequest } from "./models/researchRequest";
 import type { ResearchResponse } from "./models/researchResponse";
@@ -55,6 +57,14 @@ export async function sendMessage(
   return apiClient<SidecarMessage>(`/chats/${chatId}/message`, {
     method: "POST",
     body: JSON.stringify({ text, ...(model ? { model } : {}) }),
+  });
+}
+
+/** Store context as a user turn without a model call; later turns see it. */
+export async function seedContext(chatId: string, text: string): Promise<SidecarMessage> {
+  return apiClient<SidecarMessage>(`/chats/${chatId}/context`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
   });
 }
 
@@ -188,6 +198,16 @@ export async function pollJobResult(
   return apiClient<JobResultResponse>(`/${type}/${jobId}/result`, {
     method: "GET",
   });
+}
+
+/** Prior jobs of one type still inside the sidecar's retention window, newest first. */
+export async function listJobs(type: "draft" | "research" | "translate"): Promise<JobResponse[]> {
+  const response = await apiClient<JobListResponse>(`/jobs?type=${type}`, { method: "GET" });
+  return response.jobs ?? [];
+}
+
+export async function getJobResult(jobId: string): Promise<JobResultResponse> {
+  return apiClient<JobResultResponse>(`/jobs/${jobId}/result`, { method: "GET" });
 }
 
 export async function pollResearchResult(

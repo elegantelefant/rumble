@@ -3,6 +3,7 @@
 
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException
 from models.generated import (
@@ -10,6 +11,8 @@ from models.generated import (
     DraftRequest,
     DraftResponse,
     JobCreatedResponse,
+    JobListResponse,
+    JobResponse,
     JobResultResponse,
     ResearchRequest,
     ResearchResponse,
@@ -305,6 +308,42 @@ async def get_research_result(job_id: str) -> ResearchResultResponse:
     })
 
 
+# --- History ---
+
+def _job_query(request: str | None) -> str | None:
+    """The user's own words for a job: the research question, else the draft or review prompt."""
+    try:
+        payload = json.loads(request or "")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    query = payload.get("question") or payload.get("prompt") or payload.get("text")
+    return query if isinstance(query, str) else None
+
+
+@router.get("/jobs", response_model=JobListResponse)
+async def list_jobs(type: str | None = None, status: str | None = None) -> JobListResponse:  # noqa: A002 -- the contract's query names
+    """Jobs still inside the retention window, newest first, so the views restore their history on relaunch.
+    The purge runs only at startup; the cutoff here keeps a long-running sidecar from listing expired jobs."""
+    cutoff = (datetime.now(UTC) - timedelta(days=db.job_retention_days())).isoformat()
+    clauses, params = ["created_at >= ?"], [cutoff]
+    if type:
+        clauses.append("type = ?")
+        params.append(type)
+    if status:
+        clauses.append("status = ?")
+        params.append(status)
+    cursor = await db._get_db().execute(
+        "SELECT id, type, status, request, created_at, started_at, completed_at, error FROM jobs "
+        f"WHERE {' AND '.join(clauses)} ORDER BY created_at DESC",
+        params,
+    )
+    rows = await cursor.fetchall()
+    fields = ("id", "type", "status", "created_at", "started_at", "completed_at", "error")
+    return JobListResponse(jobs=[JobResponse(query=_job_query(row["request"]), **{k: row[k] for k in fields}) for row in rows])
+
+
 # --- Shared poll helper ---
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobResultResponse)
@@ -312,6 +351,11 @@ async def cancel_job(job_id: str) -> JobResultResponse:
     if not await db.get_job(job_id):
         raise HTTPException(status_code=404, detail="job not found")
     await jobs.cancel_job(job_id)
+    return await _poll_job(job_id)
+
+
+@router.get("/jobs/{job_id}/result", response_model=JobResultResponse)
+async def get_job_result(job_id: str) -> JobResultResponse:
     return await _poll_job(job_id)
 
 

@@ -69,8 +69,6 @@ async function openLogsFolder() {
 const tabs = [
   { id: "providers", label: "Providers & API keys" },
   { id: "storage", label: "Templates & workspace storage" },
-  // Nothing reads the layout preferences yet, so packaged builds don't offer them.
-  ...(import.meta.env.DEV ? [{ id: "appearance", label: "Appearance" }] : []),
 ];
 
 const activeTab = ref("providers");
@@ -199,8 +197,7 @@ onMounted(async () => {
   for (const provider of providerOptions) {
     if (!provider.requiresKey) continue;
     try {
-      const key = await invoke<string | null>("get_api_key", { provider: provider.id });
-      if (key) {
+      if (await invoke<boolean>("has_api_key", { provider: provider.id })) {
         stored.push({
           id: generateId(),
           provider: provider.id,
@@ -256,12 +253,6 @@ async function pickTemplatesFolder() {
   }
 }
 
-const appearanceSettings = reactive({
-  navigationSidebar: "left",
-  contextSidebar: "right",
-  showChatSidebarByDefault: true,
-});
-
 const isSaving = ref(false);
 // Save stays disabled until saved settings have loaded (or failed to), so an
 // edit or a save can't race the load and write defaults over the saved file.
@@ -282,7 +273,7 @@ async function addSecret() {
       failure = String(error);
       // The host can save the key and then fail to restart the local service;
       // the keychain, not the error, says whether the key is there.
-      if ((await storedKey(newSecret.provider)) !== newSecret.key) {
+      if ((await hasStoredKey(newSecret.provider)) !== true) {
         toast.addToast(`Failed to store API key: ${failure}`, "error");
         return;
       }
@@ -308,10 +299,10 @@ async function addSecret() {
   }
 }
 
-/** The keychain's key for a provider; undefined when it can't be read. */
-async function storedKey(provider: string): Promise<string | null | undefined> {
+/** Whether the keychain holds a key for a provider; undefined when it can't be read. */
+async function hasStoredKey(provider: string): Promise<boolean | undefined> {
   try {
-    return await invoke<string | null>("get_api_key", { provider });
+    return await invoke<boolean>("has_api_key", { provider });
   } catch {
     return undefined;
   }
@@ -324,7 +315,7 @@ async function removeSecret(id: string) {
       await invoke("delete_api_key", { provider: secret.provider });
     } catch (e) {
       // Removed but the local service didn't restart: the keychain says so.
-      if ((await storedKey(secret.provider)) === null) {
+      if ((await hasStoredKey(secret.provider)) === false) {
         toast.addToast(String(e), "error");
       } else {
         console.error("Failed to delete keychain entry:", e);
@@ -368,7 +359,6 @@ onMounted(async () => {
   try {
     const saved = await invoke<SavedSettings | null>("load_settings");
     if (isRecord(saved)) {
-      mergeSaved(appearanceSettings, saved.appearance);
       mergeSaved(workspaceStorage, saved.workspace);
       mergeSaved(localConfig, saved.localConfig);
     }
@@ -385,7 +375,6 @@ async function saveSettings() {
   try {
     const aside = await invoke<string | null>("save_settings", {
       settings: {
-        appearance: { ...appearanceSettings },
         workspace: { ...workspaceStorage },
         localConfig: { ...localConfig },
       },
@@ -428,7 +417,7 @@ const selectedProviderDetails = computed(() =>
     <header>
       <h1 class="h1">Settings</h1>
       <p class="body-muted">
-        Manage provider credentials, local storage, and appearance. API keys are stored in your system keychain.
+        Manage provider credentials and local storage. API keys are stored in your system keychain.
       </p>
     </header>
 
@@ -615,38 +604,6 @@ const selectedProviderDetails = computed(() =>
             Delete all local data
           </button>
         </div>
-      </section>
-
-      <section v-else class="space-y-5">
-        <div>
-          <h2 class="text-base font-semibold text-[var(--primary-800)]">Layout preferences</h2>
-          <p class="text-xs text-[var(--primary-500)]">
-            Rumble uses a navigation sidebar and a contextual chat/history sidebar. Configure their positions independently.
-          </p>
-        </div>
-        <div class="grid gap-4 md:grid-cols-2">
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Navigation sidebar
-            <select v-model="appearanceSettings.navigationSidebar" class="input mt-1">
-              <option value="left">Left</option>
-              <option value="right">Right</option>
-            </select>
-          </label>
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Chat/history sidebar
-            <select v-model="appearanceSettings.contextSidebar" class="input mt-1">
-              <option value="left">Left</option>
-              <option value="right">Right</option>
-            </select>
-          </label>
-          <label class="flex items-center gap-2 text-sm font-medium text-[var(--primary-700)]">
-            <input type="checkbox" v-model="appearanceSettings.showChatSidebarByDefault" />
-            Show chat history sidebar on entry
-          </label>
-        </div>
-        <p class="text-xs text-[var(--primary-500)]">
-          When both sidebars use the same side, Rumble collapses the contextual pane until a chat is active.
-        </p>
       </section>
 
       <div class="flex items-center justify-between gap-3">

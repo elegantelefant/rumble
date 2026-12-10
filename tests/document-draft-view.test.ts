@@ -5,7 +5,7 @@ import { mount, flushPromises } from "@vue/test-utils"
 import DocumentDraftView from "../src/views/DocumentDraftView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { invoke } from "@tauri-apps/api/core"
-import { createDraftJob, waitForJob } from "../src/api/sidecar"
+import { createDraftJob, getJobResult, listJobs, waitForJob } from "../src/api/sidecar"
 import { backendMode } from "../src/composables/backendMode"
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -15,11 +15,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../src/api/sidecar", () => ({
   createDraftJob: vi.fn(),
   waitForJob: vi.fn(),
+  listJobs: vi.fn(),
+  getJobResult: vi.fn(),
 }))
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "list_templates" ? [] : true))
+  vi.mocked(listJobs).mockResolvedValue([])
   backendMode.value = null
 })
 
@@ -408,5 +411,45 @@ describe("DocumentDraftView templates folder", () => {
       "Couldn't read Firm NDA.docx (offline). Make it available offline, then try again.",
       "error",
     )
+  })
+
+  it("lists drafts kept from an earlier session and opens one into the draft panel", async () => {
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-7", type: "draft", status: "completed", query: "Draft a Non-Disclosure Agreement with the following details:\nDisclosing Party: Acme", created_at: "2026-12-08T09:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({ id: "job-7", status: "completed", result: { draft: "MUTUAL NDA between Acme and Beta.", warnings: ["Missing: Duration"] } } as never)
+    const wrapper = mountDraft()
+    await flushPromises()
+
+    expect(listJobs).toHaveBeenCalledWith("draft")
+    const item = wrapper.get('[data-testid="draft-history-item"]')
+    expect(item.text()).toContain("Draft a Non-Disclosure Agreement with the following details")
+    await item.trigger("click")
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("MUTUAL NDA between Acme and Beta.")
+    expect(wrapper.text()).toContain("Missing: Duration")
+  })
+
+  it("shows no recent drafts once local data is deleted", async () => {
+    const wrapper = mountDraft()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain("Recent Drafts")
+    expect(wrapper.find('[data-testid="draft-history-item"]').exists()).toBe(false)
+  })
+
+  it("adds a new draft to the recent list once it is ready", async () => {
+    vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-9" } as never)
+    vi.mocked(waitForJob).mockResolvedValue({ status: "completed", result: { draft: "Employment draft.", warnings: [] } } as never)
+    const wrapper = mountDraft()
+    await flushPromises()
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-9", type: "draft", status: "completed", query: "Draft a Employment Agreement with the following details:", created_at: "2026-12-09T09:00:00+00:00" },
+    ])
+
+    await fillAndGenerate(wrapper)
+
+    expect(wrapper.get('[data-testid="draft-history-item"]').text()).toContain("Draft a Employment Agreement with the following details")
   })
 })

@@ -15,7 +15,7 @@ export function installReviewHost(page: Page) {
       "POST /review": { job_id: "review-1", poll_url: "/review/review-1/result" },
       "GET /review/review-1/result": { id: "review-1", status: "completed", result: { summary: REVIEW_SUMMARY, issues: [] } },
       "POST /chats": { id: "chat-1" },
-      "POST /chats/chat-1/message": { id: "m-1", chat_id: "chat-1", role: "assistant", content: "Noted.", created_at: "now" },
+      "POST /chats/chat-1/context": { id: "m-1", chat_id: "chat-1", role: "user", content: EXTRACTED_TEXT, created_at: "now" },
     },
     streamedReply: ["Either party may terminate ", "on 90 days' notice."],
   });

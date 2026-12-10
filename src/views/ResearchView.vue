@@ -1,8 +1,10 @@
 <script setup lang="ts">
 defineOptions({ name: "ResearchView" });
 import { computed, onActivated, onMounted, ref, watch } from "vue";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { createResearchJob, waitForResearch } from "../api/sidecar";
+import { createResearchJob, listJobs, pollResearchResult, waitForResearch } from "../api/sidecar";
+import type { JobResponse } from "../api/models/jobResponse";
 import { useModels } from "../composables/models";
 import { useToast } from "../composables/toast";
 import type { ChatMessage } from "../types/chat";
@@ -18,13 +20,27 @@ type ResearchThread = {
   model: string;
   messages: ChatMessage[];
   isResearching: boolean;
+  // Sidecar jobs behind this thread; a restored thread is rebuilt from its one job on every load.
+  jobIds: string[];
+  restored?: boolean;
 };
 
 const toasts = useToast();
+const ELEFANT_URL = "https://elefant.legal";
+
+async function openExternal(url: string) {
+  try {
+    await openUrl(url);
+  } catch (error) {
+    toasts.addToast(`Could not open the link: ${typeof error === "string" ? error : String(error)}`, "error");
+  }
+}
 
 const { models: modelInventory, loadModels } = useModels();
 
 const threads = ref<ResearchThread[]>([]);
+
+const sampleThreadIds = new Set(threads.value.map((thread) => thread.id));
 
 const activeThreadId = ref(threads.value[0]?.id ?? null);
 const prompt = ref("");
@@ -37,12 +53,91 @@ watch(modelInventory, (list) => {
   }
 }, { immediate: true });
 
+async function restoredThread(job: JobResponse): Promise<ResearchThread> {
+  const question = job.query ?? "Research question";
+  const thread: ResearchThread = {
+    id: job.id,
+    title: question.length > 80 ? `${question.slice(0, 80)}...` : question,
+    status: job.status === "completed" ? "complete" : job.status === "failed" ? "draft" : "running",
+    createdAt: job.created_at,
+    lastUpdated: job.completed_at ?? job.created_at,
+    summary: job.status === "failed" ? `Research failed: ${job.error ?? "unknown error"}` : "",
+    model: "",
+    isResearching: false,
+    jobIds: [job.id],
+    restored: true,
+    messages: [{ id: generateId(), role: "user", content: question, timestamp: formatTimestamp(new Date(job.created_at)) }],
+  };
+  if (job.status === "completed") {
+    try {
+      const result = await pollResearchResult(job.id);
+      const answer = result.result ?? "No findings returned.";
+      thread.messages.push({
+        id: generateId(),
+        role: "assistant",
+        content: answer,
+        timestamp: formatTimestamp(new Date(thread.lastUpdated)),
+        citations: (result.sources ?? []).map((s) => s.title || s.url || s.id),
+      });
+      thread.summary = answer.slice(0, 180) + (answer.length > 180 ? "..." : "");
+    } catch (error) {
+      // One unreadable job keeps its question in the list rather than failing the whole history.
+      console.error(`Failed to load research findings for job ${job.id}:`, error);
+      thread.summary = "Findings couldn't be loaded.";
+    }
+  }
+  return thread;
+}
+
+// History lives in the sidecar's job store: restore it on every load, and drop threads
+// whose jobs are gone (deleted with all local data, or past retention).
+async function loadHistory() {
+  let stored: JobResponse[];
+  try {
+    stored = await listJobs("research");
+  } catch (error) {
+    // Kept as it was; the next load retries, as the model list does.
+    console.error("Failed to load research history from sidecar:", error);
+    return;
+  }
+  const sessionJobIds = new Set(threads.value.filter((thread) => !thread.restored).flatMap((thread) => thread.jobIds));
+  const shown = new Map(threads.value.filter((thread) => thread.restored).map((thread) => [thread.id, thread]));
+  const restored = await Promise.all(
+    stored.filter((job) => !sessionJobIds.has(job.id)).map((job) => shown.get(job.id) ?? restoredThread(job)),
+  );
+  // Read the list again after the fetches: a thread started or submitted meanwhile stays.
+  const storedIds = new Set(stored.map((job) => job.id));
+  const live = threads.value.filter(
+    (thread) => !thread.restored
+      && (thread.isResearching || !thread.jobIds.length || thread.jobIds.some((id) => storedIds.has(id))),
+  );
+  const liveJobIds = new Set(live.flatMap((thread) => thread.jobIds));
+  threads.value = [
+    ...live.filter((thread) => !sampleThreadIds.has(thread.id)),
+    ...restored.filter((thread) => !liveJobIds.has(thread.id)),
+    ...live.filter((thread) => sampleThreadIds.has(thread.id)),
+  ];
+  if (!threads.value.some((thread) => thread.id === activeThreadId.value)) {
+    activeThreadId.value = threads.value[0]?.id ?? null;
+  }
+}
+
+// A kept-alive view runs both hooks on its first mount; one load at a time.
+let historyLoad: Promise<void> | null = null;
+function reloadHistory() {
+  historyLoad ??= loadHistory().finally(() => {
+    historyLoad = null;
+  });
+}
+
 onMounted(() => {
   void loadModels();
+  reloadHistory();
 });
-// Kept alive: after a mode switch invalidates the list, reload on return.
+// Kept alive: after a mode switch invalidates the list, or local data is deleted, reload on return.
 onActivated(() => {
   void loadModels();
+  reloadHistory();
 });
 const IS_DEV_BUILD = import.meta.env.DEV;
 const showApiDocs = ref(false);
@@ -68,6 +163,7 @@ function startNewThread() {
     summary: "No findings yet. Submit a question to begin the research pass.",
     model: selectedModel.value || "elefant-local",
     isResearching: false,
+    jobIds: [],
     messages: [
       {
         id: generateId(),
@@ -93,6 +189,8 @@ async function submitPrompt() {
   }
 
   thread.isResearching = true;
+  // A follow-up makes a restored thread this session's own, so a reload keeps it whole.
+  thread.restored = false;
   const content = prompt.value.trim();
   prompt.value = "";
 
@@ -104,11 +202,12 @@ async function submitPrompt() {
   });
   thread.status = "running";
   thread.lastUpdated = new Date().toISOString();
-  thread.summary = "Research underway. Results will include citations and suggested follow-ups.";
+  thread.summary = "Research underway. Verify any cited authorities independently.";
 
   try {
     toasts.addToast("Research request sent to backend.", "info");
     const job = await createResearchJob({ question: content, model: selectedModel.value || undefined });
+    thread.jobIds.push(job.report_id);
     const result = await waitForResearch(job.report_id);
 
     if (result.status === "failed") {
@@ -153,7 +252,7 @@ const workflowNotes = [
   {
     title: "Review generated memo",
     description:
-      "Each response cites authority. Mark gaps or ask follow-up questions to iterate inside the same thread.",
+      "Responses are AI-generated without live legal database access. Verify authorities independently and ask follow-up questions to iterate.",
   },
   {
     title: "Return via history",
@@ -168,7 +267,13 @@ const workflowNotes = [
     <header class="flex flex-col gap-2">
       <h1 class="h1">Research Assistant</h1>
       <p class="body-muted">
-        Targeted research plans with citations, grounded on your local matter library.
+        Draft research outlines and issue framing with your selected model. Responses are AI-generated without live legal database access — verify authorities independently.
+        Need live legal verification?
+        <a
+          :href="ELEFANT_URL"
+          class="underline hover:text-[var(--accent-600)]"
+          @click.prevent="openExternal(ELEFANT_URL)"
+        >Elefant</a>.
       </p>
       <button v-if="IS_DEV_BUILD" class="btn-secondary self-start text-xs" type="button" @click="showApiDocs = !showApiDocs">
         {{ showApiDocs ? "Hide API surface" : "API surface" }}
@@ -285,7 +390,7 @@ const workflowNotes = [
           <div class="flex items-center justify-between">
             <button class="btn-primary" type="button" :disabled="activeThread?.isResearching" @click="submitPrompt">Start Research</button>
             <span class="text-xs text-[var(--primary-500)]">
-              Threads keep your transcripts and citations together for each matter.
+              Verify AI-generated research notes against primary legal sources before relying on them.
             </span>
           </div>
         </header>

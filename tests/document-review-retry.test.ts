@@ -21,6 +21,7 @@ vi.mock("../src/api/sidecar", () => ({
   createChat: vi.fn(),
   createReviewJob: vi.fn(),
   extractDocument: vi.fn(),
+  seedContext: vi.fn(),
   sendMessage: vi.fn(),
   streamMessage: vi.fn(),
   waitForJob: vi.fn(),

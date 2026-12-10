@@ -49,22 +49,11 @@ is "offline after setup", not "offline".
 
 - **SQLite database** — `rumble.db`, with its `-wal`/`-shm` files, in the Tauri *local* app data
   directory for identifier `legal.elefant.rumble`: `~/Library/Application Support/legal.elefant.rumble/`
-  on macOS, `%APPDATA%\legal.elefant.rumble\` on Windows, `~/.local/share/legal.elefant.rumble/`
-  on Linux. It holds chats, messages and jobs; a job row stores its full request and result,
-  which includes document text. (`src-tauri/src/lib.rs` `spawn_sidecar`,
-  `src-tauri/sidecar/services/db.py`.) Settings shows a hardcoded path that isn't this one ([#22]).
-- **Settings** — `settings.json` in the Tauri app *local* data directory:
-  `~/Library/Application Support/legal.elefant.rumble/` on macOS,
-  `%LOCALAPPDATA%\legal.elefant.rumble\` on Windows (not the roaming profile),
-  `~/.local/share/legal.elefant.rumble/` on Linux. It holds the preferences saved from Settings:
-  appearance, workspace and templates paths, briefcase and attached-resource names, sync options
-  and the local Ollama host/port/model. Plain JSON, never provider keys. (`src-tauri/src/lib.rs`
-  `load_settings`/`save_settings`.)
   on macOS, `%LOCALAPPDATA%\legal.elefant.rumble\` on Windows, `~/.local/share/legal.elefant.rumble/`
   (or `$XDG_DATA_HOME/legal.elefant.rumble/`) on Linux. It holds chats, messages and jobs; a job row
   stores its full request and result, which includes document text. (`src-tauri/src/lib.rs`
   `sidecar_data_dir`, `src-tauri/sidecar/services/db.py`; paths per `app_local_data_dir` → the `dirs`
-  crate's `data_local_dir`.) Settings shows a hardcoded path that isn't this one ([#22]).
+  crate's `data_local_dir`.)
   - **Windows roaming.** Earlier builds used `%APPDATA%\legal.elefant.rumble\` (Roaming), which
     roaming profiles and folder redirection copy to domain servers. On startup rumble copies the
     database from there into `%LOCALAPPDATA%` if the old one exists and the new one doesn't, and only
@@ -106,21 +95,61 @@ is "offline after setup", not "offline".
   - **Uninstalling** is not relied on to remove this directory or the keychain entries: moving the
     app to the Trash on macOS leaves both, and what the Windows and Linux installers remove has not
     been verified. Delete the directory, and the `elefant-rumble` keychain items, by hand.
-- **OS keychain** — service `elefant-rumble`: the database `db_key`, premium `auth_token` and any `byok_<provider>`
-  keys saved in Settings (`src-tauri/src/lib.rs`, keychain helpers).
+- **Settings** — `settings.json` in the Tauri app *local* data directory:
+  `~/Library/Application Support/legal.elefant.rumble/` on macOS,
+  `%LOCALAPPDATA%\legal.elefant.rumble\` on Windows (not the roaming profile),
+  `~/.local/share/legal.elefant.rumble/` on Linux. It holds the preferences saved from Settings:
+  templates folder path and the local Ollama host/port/model. Plain JSON, never provider keys.
+  (`src-tauri/src/lib.rs` `load_settings`/`save_settings`.)
+- **Sealed database key** — `db_key.sealed` beside `settings.json` in the same local directory: the
+  database key sealed to this device (see [Device key sealing](#device-key-sealing)). Not a
+  database file, so Delete all local data and the roaming-directory migration leave it in place.
+- **OS keychain** — service `elefant-rumble`: the database `db_key` until it is sealed, premium
+  `auth_token`, any `byok_<provider>` keys saved in Settings, and `software_wrap_key` only if the
+  software key is opted in (`src-tauri/src/lib.rs`, keychain helpers; `src-tauri/src/keywrap.rs`).
 - **Ollama's models** — Ollama's own store (`~/.ollama/models`), managed by Ollama, not rumble.
 
 ## Encryption at rest
 
-Your chats and documents are encrypted on your computer; the key lives in your keychain.
+Your chats and documents are encrypted on your computer; the key is sealed to this device's
+Secure Enclave or TPM where it has one, and otherwise stays in your keychain.
 
 The local `rumble.db` and its WAL pages use SQLCipher through `sqlcipher3` under aiosqlite.
 On first sidecar spawn, the Rust host generates 32 random bytes (hex encoded) and stores them as
-`db_key` under the `elefant-rumble` OS keychain service. Each spawn reads that entry and passes it
-only in the sidecar's `RUMBLE_DB_KEY` environment, never argv or webview JavaScript. Keychain
-errors, malformed keys and missing sidecar keys stop initialization; there is no plaintext fallback.
-Do not remove `db_key` while keeping a database you need: a replacement key cannot unlock it.
-Deleting local data retains the keychain entry, and encrypted backups need that same key to restore.
+`db_key` under the `elefant-rumble` OS keychain service, then seals that key to the device as
+`db_key.sealed`. Each spawn opens the sealed key (or, where nothing is sealed, reads the keychain
+entry) and passes it only in the sidecar's `RUMBLE_DB_KEY` environment, never argv or webview
+JavaScript. Keychain errors, a sealed key that won't open, malformed keys and missing sidecar keys
+stop initialization; there is no plaintext fallback, and a key is never minted over an existing
+encrypted database. Do not remove `db_key.sealed` or `db_key` while keeping a database you need: a
+replacement key cannot unlock it. Deleting local data retains the sealed key and any keychain copy, and encrypted backups need that
+same key to restore.
+
+### Device key sealing
+
+`src-tauri/src/keywrap.rs` seals a secret under a key that cannot leave this device:
+
+- **macOS** — a P-256 key generated in the Secure Enclave with
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and private-key-usage-only access control,
+  encrypting with ECIES (X9.63 SHA-256, AES-GCM). The key is never added to a keychain, so it
+  cannot sync through iCloud Keychain; its Secure Enclave-wrapped form is stored in the sealed
+  file, and only this Mac's Secure Enclave can use it.
+- **Windows** — a non-exportable 2048-bit RSA key persisted in the TPM through the Microsoft
+  Platform Crypto Provider (`MS_PLATFORM_CRYPTO_PROVIDER`), encrypting with RSA-OAEP (SHA-256).
+- **Software key (not hardware-protected)** — off by default. On a machine with no Secure Enclave
+  or TPM it is used only when Rumble is started with `RUMBLE_ALLOW_SOFTWARE_KEYS=1`: an age X25519
+  key held in the OS keychain as `software_wrap_key`. It is only as strong as the keychain, and the
+  log names it whenever it seals or opens a key.
+
+A sealed file records which of these sealed it and is opened only that way: a Secure Enclave or
+TPM error stops startup and never falls back to the software key or the keychain.
+
+**Migrating an existing key.** Where `db_key.sealed` doesn't exist yet, the keychain key is sealed,
+and the sealed file is written only once it opens back to that same key. The keychain copy is
+deleted only after the sidecar, which opens `rumble.db` at startup, has answered with the sealed
+key, and only if the keychain still holds that same key. A machine with no Secure Enclave or TPM
+and no opt-in keeps using the keychain entry as before. A downgrade to a build from before sealing
+finds no keychain key and refuses to open the database rather than minting a new key.
 
 On first open of an older plaintext database, `sqlcipher_export` copies every table to an encrypted
 sibling file, preserving the schema version. The original is retained until export and a keyed read
@@ -140,18 +169,8 @@ runs must supply their own `RUMBLE_DB_KEY` in the process environment, even with
 
 ## Known issues
 
-- **Secret handed to webview JavaScript** — chat streaming fetches the sidecar directly from the
-  webview and obtains the shared secret via the `sidecar_secret` command, so any script in the
-  webview can read it ([#55]). The CSP's `script-src 'self'` limits which scripts that could be.
 - **Data retention** — only jobs expire; chats have no retention and no per-chat delete in the UI,
   and the 30-day job retention has no Settings control yet ([#57]).
-- **Health check without the secret** — the host's `sidecar_status` calls `/health` without the
-  secret header, so a packaged build always reports health "unreachable". Cosmetic today; a false
-  signal while debugging ([#69]).
-- **Mode is not enforced where egress happens** — see [NETWORK.md](NETWORK.md) ([#41], [#52], [#53]).
-- **Data retention** — jobs, and the document text inside them, are never deleted; there is no
-  "delete all local data"; on Windows the data directory is in the roaming profile, which can sync
-  client documents to domain servers ([#57]).
 - **Mode switches restart the sidecar** — the sidecar reads its mode only at spawn, so a switch in
   Settings respawns it; requests fail with "sidecar not running" for the seconds that takes. The
   replaced sidecar gets at most `GRACEFUL_SHUTDOWN_TIMEOUT_S` (3 s, `src-tauri/sidecar/main.py`)
@@ -159,8 +178,6 @@ runs must supply their own `RUMBLE_DB_KEY` in the process environment, even with
   switch is lost (it ends "cancelled during shutdown" and must be rerun). The mode is not
   persisted: every launch starts in local mode. Routing and egress per mode: see
   [NETWORK.md](NETWORK.md) ([#41], [#52], [#53]).
-- **Unconditional privacy copy** — some screens and the README say data never leaves the device
-  regardless of mode ([#56]).
 
 ## Build and update integrity
 
@@ -185,11 +202,8 @@ process environment.
 Please don't report security vulnerabilities in public GitHub issues.
 Report them privately to dpo@elefant.legal.
 
-[#19]: https://github.com/elegantelefant/rumble/issues/19
-[#22]: https://github.com/elegantelefant/rumble/issues/22
 [#41]: https://github.com/elegantelefant/rumble/issues/41
 [#52]: https://github.com/elegantelefant/rumble/issues/52
 [#53]: https://github.com/elegantelefant/rumble/issues/53
 [#55]: https://github.com/elegantelefant/rumble/issues/55
-[#56]: https://github.com/elegantelefant/rumble/issues/56
 [#57]: https://github.com/elegantelefant/rumble/issues/57

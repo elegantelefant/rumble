@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { createDraftJob, waitForJob } from "../api/sidecar";
+import { createDraftJob, getJobResult, listJobs, waitForJob } from "../api/sidecar";
+import type { JobResponse } from "../api/models/jobResponse";
+import type { JobResultResponse } from "../api/models/jobResultResponse";
 import type { DraftField } from "../api/models/draftField";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
@@ -77,6 +79,41 @@ const isGenerating = ref(false);
 const elapsedMs = ref(0);
 const draftResult = ref("");
 const draftWarnings = ref<string[]>([]);
+
+// Drafts made earlier, from the sidecar's job store, so they survive a relaunch.
+const draftHistory = ref<JobResponse[]>([]);
+
+async function loadDraftHistory() {
+  try {
+    draftHistory.value = await listJobs("draft");
+  } catch (error) {
+    // Kept as it was; the next load retries, as the model list does.
+    console.error("Failed to load draft history from sidecar:", error);
+  }
+}
+onMounted(loadDraftHistory);
+
+function draftTitle(job: JobResponse): string {
+  return (job.query ?? "").split("\n")[0].replace(/:$/, "").trim() || "Draft";
+}
+
+// The server's own contract doesn't guarantee these types (#49) -- a
+// wrong-typed `warnings` would pass a plain `?? []` null guard, and
+// iterating a string in the template's v-for renders one bullet per
+// character instead of failing visibly.
+function showDraft(result: JobResultResponse) {
+  const payload = result.result as { draft?: unknown; warnings?: unknown } | undefined;
+  draftResult.value = typeof payload?.draft === "string" ? payload.draft : "";
+  draftWarnings.value = Array.isArray(payload?.warnings) ? payload.warnings : [];
+}
+
+async function openDraft(job: JobResponse) {
+  try {
+    showDraft(await getJobResult(job.id));
+  } catch (error) {
+    toasts.addToast(typeof error === "string" ? error : String(error), "error");
+  }
+}
 
 const activeFields = computed(() => templateFields[selectedTemplate.value] ?? []);
 const activeTemplate = computed(() => templates.value.find((t) => t.id === selectedTemplate.value));
@@ -159,13 +196,8 @@ async function generateDraft() {
       throw new Error("Draft generation failed — the AI could not produce a draft.");
     }
 
-    // The server's own contract doesn't guarantee these types (#49) -- a
-    // wrong-typed `warnings` would pass a plain `?? []` null guard, and
-    // iterating a string in the template's v-for renders one bullet per
-    // character instead of failing visibly.
-    const payload = result.result as { draft?: unknown; warnings?: unknown } | undefined;
-    draftResult.value = typeof payload?.draft === "string" ? payload.draft : "";
-    draftWarnings.value = Array.isArray(payload?.warnings) ? payload.warnings : [];
+    showDraft(result);
+    void loadDraftHistory();
 
     if (draftResult.value) {
       toasts.addToast("Draft prepared. Review before sharing with clients.", "success");
@@ -230,6 +262,24 @@ async function exportDraft() {
           </button>
         </div>
         <p v-if="folderNotice" class="mt-3 text-xs text-[var(--primary-500)]">{{ folderNotice }}</p>
+
+        <h2 v-if="draftHistory.length" class="caption-uppercase mt-6">Recent Drafts</h2>
+        <ul v-if="draftHistory.length" class="mt-3 space-y-2">
+          <li v-for="job in draftHistory" :key="job.id">
+            <button
+              type="button"
+              data-testid="draft-history-item"
+              class="w-full rounded-md border border-transparent px-3 py-2 text-left text-sm transition hover:bg-[var(--primary-100)]"
+              :disabled="job.status !== 'completed'"
+              @click="openDraft(job)"
+            >
+              <span class="block font-medium text-[var(--primary-800)]">{{ draftTitle(job) }}</span>
+              <span class="text-xs text-[var(--primary-500)]">
+                {{ new Date(job.created_at).toLocaleString() }}{{ job.status === "completed" ? "" : ` · ${job.status}` }}
+              </span>
+            </button>
+          </li>
+        </ul>
       </aside>
 
       <section class="card space-y-4">

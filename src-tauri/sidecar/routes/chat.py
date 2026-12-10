@@ -1,5 +1,5 @@
 # ABOUTME: Chat CRUD and messaging endpoints for the sidecar.
-# ABOUTME: Handles chat sessions, message history, sync responses, and SSE streaming.
+# ABOUTME: Handles chat sessions, message history, context seeding, sync responses, and SSE streaming.
 
 import json
 import logging
@@ -59,6 +59,20 @@ async def get_messages(chat_id: str) -> dict:
         raise HTTPException(status_code=404, detail="chat not found")
     messages = await db.get_messages(chat_id)
     return {"chat_id": chat_id, "messages": messages}
+
+
+@router.post("/{chat_id}/context")
+async def seed_context(chat_id: str, body: dict[str, Any]) -> dict:
+    """Store context (e.g. a reviewed document's text) as a user turn, with no model call."""
+    chat = await db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="chat not found")
+
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=422, detail="text is required")
+
+    return await db.add_message(chat_id, "user", text)
 
 
 @router.post("/{chat_id}/message")

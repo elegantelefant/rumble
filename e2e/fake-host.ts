@@ -39,7 +39,7 @@ export function installFakeHost(page: Page, host: FakeHost = {}) {
       sidecar_status: () => ({ running: true, state: "running", error: null }),
       load_settings: () => null,
       data_dir: () => "/fake/rumble-data",
-      get_api_key: () => null,
+      has_api_key: () => false,
       "plugin:app|version": () => "0.0.0-e2e",
       api_call: ({ method, path, body }) => {
         calls.push({ cmd: "api_call", method: method as string, path: path as string, body });

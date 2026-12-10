@@ -42,25 +42,26 @@ test.describe("2. Sidebar Navigation", () => {
     await expect(sidebar).toBeVisible();
     await page.screenshot({ path: S("02a-sidebar-desktop"), fullPage: true });
 
-    // All nav items present
+    // All active nav items present; dead Evidence Review placeholder removed
     await expect(sidebar.getByText("Document Review")).toBeVisible();
     await expect(sidebar.getByText("Research")).toBeVisible();
     await expect(sidebar.getByText("Document Draft")).toBeVisible();
-    await expect(sidebar.getByText("Evidence Review")).toBeVisible();
+    await expect(sidebar.getByText("Evidence Review")).not.toBeVisible();
     await expect(sidebar.getByText("Translation")).toBeVisible();
     await expect(sidebar.getByText("Settings")).toBeVisible();
   });
 
-  test("2b. sidebar shows user info", async ({ page }) => {
+  test("2b. sidebar hides empty session and shows version", async ({ page }) => {
     await gotoRoute(page, "/review");
     const sidebar = page.locator("aside.sidebar");
-    await expect(sidebar.getByText("Local User")).toBeVisible();
+    await expect(sidebar.getByText("Local User")).not.toBeVisible();
     await expect(sidebar.getByText("Rumble", { exact: true })).toBeVisible();
   });
 
-  test("2c. sidebar Evidence Review is disabled", async ({ page }) => {
+  test("2c. sidebar has no Evidence Review placeholder", async ({ page }) => {
     await gotoRoute(page, "/review");
-    await expect(page.getByText("Coming Soon")).toBeVisible();
+    await expect(page.getByText("Coming Soon")).not.toBeVisible();
+    await expect(page.getByText("Evidence Review")).not.toBeVisible();
   });
 
   test("2d. sidebar navigate to each page", async ({ page }) => {
@@ -112,12 +113,12 @@ test.describe("2. Sidebar Navigation", () => {
 // ═══════════════════════════════════════
 
 test.describe("3. Top Bar", () => {
-  test("3a. top bar shows confidentiality badge and user info", async ({ page }) => {
+  test("3a. top bar shows confidentiality badge and hides empty user chip", async ({ page }) => {
     await gotoRoute(page, "/review");
     // Scoped by title (unique to the TopBar pill): Document Review's own
     // trust badge can show the same label text with no title attribute.
     await expect(page.getByTitle("Could not determine where requests are sent.")).toBeVisible();
-    await expect(page.getByLabel("Current user").getByText("Local User")).toBeVisible();
+    await expect(page.getByLabel("Current user")).toHaveCount(0);
     await page.screenshot({ path: S("03a-topbar"), fullPage: true });
   });
 
@@ -433,18 +434,18 @@ test.describe("7. Translation", () => {
     await page.screenshot({ path: S("07b-translation-history"), fullPage: true });
   });
 
-  test("7c. language selectors and model", async ({ page }) => {
-    await expect(page.getByText("Source language")).toBeVisible();
+  test("7c. target language selector without inert controls", async ({ page }) => {
     await expect(page.getByText("Target language")).toBeVisible();
-    await expect(page.getByLabel("Model")).toBeVisible();
+    await expect(page.getByText("Source language")).not.toBeVisible();
+    await expect(page.getByLabel("Model")).not.toBeVisible();
     await page.screenshot({ path: S("07c-translation-selectors"), fullPage: true });
   });
 
-  test("7d. change source language to German", async ({ page }) => {
-    const source = page.getByLabel("Source language");
-    await source.selectOption("de");
-    await expect(source).toHaveValue("de");
-    await page.screenshot({ path: S("07d-translation-german-src"), fullPage: true });
+  test("7d. change target language to German", async ({ page }) => {
+    const target = page.getByLabel("Target language");
+    await target.selectOption("de");
+    await expect(target).toHaveValue("de");
+    await page.screenshot({ path: S("07d-translation-german-target"), fullPage: true });
   });
 
   test("7e. translate without a host surfaces an error toast", async ({ page }) => {
@@ -488,7 +489,7 @@ test.describe("8. Settings", () => {
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Providers & API keys" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Templates & workspace storage" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Appearance" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Appearance" })).not.toBeVisible();
     // Sync has no tab at all now (#87 review, Ask 3) -- hidden, not disabled.
     await expect(page.getByRole("button", { name: "Sync" })).not.toBeVisible();
     await page.screenshot({ path: S("08a-settings-tabs"), fullPage: true });
@@ -567,10 +568,9 @@ test.describe("8. Settings", () => {
     await page.screenshot({ path: S("08h-settings-storage"), fullPage: true });
   });
 
-  test("8j. appearance tab", async ({ page }) => {
-    await page.getByRole("button", { name: "Appearance" }).click();
-    await expect(page.getByText("Layout preferences")).toBeVisible();
-    await page.screenshot({ path: S("08j-settings-appearance"), fullPage: true });
+  test("8j. no dead appearance tab", async ({ page }) => {
+    await expect(page.getByRole("button", { name: "Appearance" })).not.toBeVisible();
+    await expect(page.getByText("Layout preferences")).not.toBeVisible();
   });
 
   test("8o. save settings reports the failure without a host", async ({ page }) => {

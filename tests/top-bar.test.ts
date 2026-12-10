@@ -5,6 +5,7 @@ import { mount, flushPromises } from "@vue/test-utils"
 import TopBar from "../src/modules/navigation/TopBar.vue"
 import { invoke } from "@tauri-apps/api/core"
 import { backendMode, loadBackendMode, setBackendMode } from "../src/composables/backendMode"
+import { currentUser } from "../src/composables/user"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -13,6 +14,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 beforeEach(() => {
   vi.clearAllMocks()
   backendMode.value = null
+  currentUser.value.name = ""
+  currentUser.value.team = ""
 })
 
 function mountTopBar() {
@@ -126,6 +129,32 @@ describe("TopBar confidentiality indicator", () => {
     await flushPromises()
     expect(wrapper.text()).toContain("Mode unavailable")
     consoleError.mockRestore()
+  })
+})
+
+describe("TopBar current user chip", () => {
+  it("hides the current user chip when no user name is set", () => {
+    vi.mocked(invoke).mockResolvedValue("ollama")
+    const wrapper = mountTopBar()
+    expect(wrapper.find('[aria-label="Current user"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain("Local User")
+  })
+
+  it("hides the current user chip when user name is only whitespace", () => {
+    vi.mocked(invoke).mockResolvedValue("ollama")
+    currentUser.value.name = "   "
+    const wrapper = mountTopBar()
+    expect(wrapper.find('[aria-label="Current user"]').exists()).toBe(false)
+  })
+
+  it("shows the current user chip with initials when a user name is set", () => {
+    vi.mocked(invoke).mockResolvedValue("ollama")
+    currentUser.value.name = "Jane Doe"
+    const wrapper = mountTopBar()
+    const chip = wrapper.find('[aria-label="Current user"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.text()).toContain("JD")
+    expect(chip.text()).toContain("Jane Doe")
   })
 })
 
