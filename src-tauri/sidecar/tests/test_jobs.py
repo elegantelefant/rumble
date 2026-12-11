@@ -764,3 +764,138 @@ async def test_job_result_is_readable_by_id_whatever_its_type(client):
     resp = await client.get(f"/jobs/{job_id}/result")
 
     assert resp.json() == {"id": job_id, "status": "completed", "result": {"draft": "Restored text", "warnings": []}}
+
+
+async def test_review_sessions_and_linked_messages_survive_relaunch(client, tmp_data_dir):
+    from services import db, jobs
+
+    file = {"id": "review-file", "name": "contract.pdf", "size": 1234, "isSample": True}
+    response = await client.post("/review", json={
+        "text": "Private contract text.",
+        "instructions": "Focus on renewal",
+        "context": {"review_session": file},
+    })
+    job_id = response.json()["job_id"]
+    task = jobs._tasks.get(job_id)
+    if task:
+        await asyncio.wait_for(task, timeout=1)
+    review = (await client.get(f"/review/{job_id}/result")).json()
+    chat = await client.post("/chats", json={"title": file["name"], "review_job_id": job_id})
+    assert chat.status_code == 200
+    chat_id = chat.json()["id"]
+    await client.post(f"/chats/{chat_id}/context", json={"text": "Hidden document context."})
+    answer = await client.post(f"/chats/{chat_id}/message", json={"text": "Can I terminate early?"})
+    assert answer.status_code == 200
+    before = (await client.get(f"/chats/{chat_id}")).json()["messages"]
+
+    await db.close_db()
+    await db.init_db(tmp_data_dir)
+
+    response = await client.get("/review/sessions")
+    assert response.status_code == 200
+    saved = response.json()["sessions"]
+    assert len(saved) == 1
+    assert saved[0]["job_id"] == job_id
+    assert saved[0]["status"] == "completed"
+    assert saved[0]["text"] == "Private contract text."
+    assert saved[0]["chat_id"] == chat_id
+    assert saved[0]["file"] == {
+        **file, "prompt": "Focus on renewal", "lastReviewedAt": saved[0]["file"]["lastReviewedAt"],
+    }
+    assert saved[0]["file"]["lastReviewedAt"]
+    assert (await client.get(f"/review/{job_id}/result")).json() == review
+    after = (await client.get(f"/chats/{chat_id}")).json()["messages"]
+    assert after == before
+    assert [message["role"] for message in after] == ["user", "user", "assistant"]
+    assert after[1]["content"] == "Can I terminate early?"
+    # Reopening an interrupted setup reuses its link rather than forking the chat.
+    again = await client.post("/chats", json={"title": file["name"], "review_job_id": job_id})
+    assert again.json()["id"] == chat_id
+
+
+async def test_review_sessions_obey_retention_and_keep_legacy_jobs(client, monkeypatch):
+    from services import db
+
+    monkeypatch.setattr(db, "job_retention_days", lambda: 7)
+    recent = await _job_at("review", {"text": "Recent review"}, _days_ago(1))
+    older = await _job_at("review", {"text": "Older review", "instructions": "Check risks"}, _days_ago(6))
+    await _job_at("review", {"text": "Expired review"}, _days_ago(8))
+    await _job_at("draft", {"prompt": "Unrelated draft"}, _days_ago(1))
+
+    response = await client.get("/review/sessions")
+    assert response.status_code == 200
+    saved = response.json()["sessions"]
+    assert [session["job_id"] for session in saved] == [recent, older]
+    assert saved[0]["chat_id"] is None
+    assert saved[0]["file"]["name"] == "Document Review"
+    assert saved[0]["file"]["id"] == recent
+    assert saved[1]["file"]["prompt"] == "Check risks"
+    # Legacy requests have a null context; attaching a chat must work too.
+    chat = await client.post("/chats", json={"review_job_id": recent})
+    assert chat.status_code == 200
+    assert (await client.get("/review/sessions")).json()["sessions"][0]["chat_id"] == chat.json()["id"]
+
+
+async def test_review_chat_link_rejects_missing_and_non_review_jobs(client):
+    draft = await _job_at("draft", {"prompt": "Unrelated"}, _days_ago(1))
+    for job_id in ["no-such-job", draft]:
+        response = await client.post("/chats", json={"review_job_id": job_id})
+        assert response.status_code == 404
+    assert (await client.get("/chats")).json()["chats"] == []
+
+
+async def test_review_session_metadata_is_not_sent_to_the_model(client):
+    from unittest.mock import AsyncMock, patch
+
+    from services import jobs
+
+    model = AsyncMock(return_value='{"summary": "Review.", "issues": []}')
+    with patch("services.llm.run_single_turn", new=model):
+        response = await client.post("/review", json={
+            "text": "Contract text",
+            "context": {"jurisdiction": "SG", "review_session": {"name": "Private filename.pdf"}},
+        })
+        task = jobs._tasks.get(response.json()["job_id"])
+        if task:
+            await asyncio.wait_for(task, timeout=1)
+    assert model.call_args.args[0] == 'Contract text\nContext: {"jurisdiction": "SG"}'
+
+
+async def test_legacy_review_recovers_its_chat_by_document_and_summary(client, tmp_data_dir):
+    from services import db
+
+    job_id = await _job_at("review", {"text": "Original document"}, _days_ago(1))
+    await db.set_job_result(job_id, result=json.dumps({"summary": "Original summary", "issues": []}))
+    chat_id = (await client.post("/chats", json={"title": "existing.pdf"})).json()["id"]
+    await client.post(f"/chats/{chat_id}/context", json={
+        "text": 'I\'ve uploaded a document called "existing.pdf". Here is the text:\n\n'
+                'Original document\n\nThe initial review summary is:\nOriginal summary',
+    })
+    await db.add_message(chat_id, "assistant", "Saved answer")
+    # The same title with different text must never steal the review's chat.
+    wrong_chat = (await client.post("/chats", json={"title": "existing.pdf"})).json()["id"]
+    await client.post(f"/chats/{wrong_chat}/context", json={
+        "text": 'I\'ve uploaded a document called "existing.pdf". Here is the text:\n\n'
+                'Another document\n\nThe initial review summary is:\nOriginal summary',
+    })
+    await db.close_db()
+    await db.init_db(tmp_data_dir)
+
+    response = await client.get("/review/sessions")
+    assert response.status_code == 200
+    saved = response.json()["sessions"]
+    assert saved[0]["chat_id"] == chat_id
+    assert saved[0]["file"]["name"] == "existing.pdf"
+    assert (await client.get(f"/chats/{saved[0]['chat_id']}")).json()["messages"][-1]["content"] == "Saved answer"
+
+
+async def test_review_with_a_deleted_chat_can_create_a_replacement(client):
+    job_id = await _job_at("review", {"text": "Original document"}, _days_ago(1))
+    chat_id = (await client.post("/chats", json={"review_job_id": job_id})).json()["id"]
+    await client.delete(f"/chats/{chat_id}")
+
+    response = await client.get("/review/sessions")
+    assert response.json()["sessions"][0]["chat_id"] is None
+    replacement = await client.post("/chats", json={"review_job_id": job_id})
+    assert replacement.status_code == 200
+    assert replacement.json()["id"] != chat_id

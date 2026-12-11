@@ -24,6 +24,7 @@ vi.mock("../src/api/sidecar", () => ({
   health: vi.fn(),
   ready: vi.fn(),
   listModels: vi.fn(),
+  listReviewSessions: vi.fn().mockResolvedValue([]),
   createChat: vi.fn(),
   createReviewJob: vi.fn(),
   extractDocument: vi.fn(),
@@ -83,7 +84,11 @@ describe("SetupView", () => {
       expect(setupVerified.value).toBe(true)
       expect(router.currentRoute.value.path).toBe("/review")
       expect(router.currentRoute.value.query.sample).toBeUndefined()
-      expect(createReviewJob).toHaveBeenCalledExactlyOnceWith({ text: sampleNda, instructions: undefined })
+      expect(createReviewJob).toHaveBeenCalledExactlyOnceWith({
+        text: sampleNda,
+        instructions: undefined,
+        context: { review_session: expect.objectContaining({ name: "Sample NDA (fictional parties).txt", isSample: true }) },
+      })
       expect(extractDocument).toHaveBeenCalledTimes(1)
       expect(sampleNda).toContain("MUTUAL NON-DISCLOSURE AGREEMENT")
       expect(wrapper.text()).toContain("Sample document — synthetic NDA with fictional parties.")

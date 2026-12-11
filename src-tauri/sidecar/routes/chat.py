@@ -17,7 +17,24 @@ router = APIRouter(prefix="/chats", tags=["chat"])
 @router.post("")
 async def create_chat(body: dict[str, Any] | None = None) -> dict:
     title = (body or {}).get("title")
+    review_job_id = (body or {}).get("review_job_id")
+    job = await db.get_job(review_job_id) if review_job_id else None
+    if review_job_id and (not job or job["type"] != "review"):
+        raise HTTPException(status_code=404, detail="review job not found")
+    if job:
+        request = json.loads(job["request"])
+        saved = request.setdefault("context", {})
+        if saved is None:
+            saved = request["context"] = {}
+        saved = saved.setdefault("review_session", {})
+        linked_chat = await db.get_chat(saved["chat_id"]) if saved.get("chat_id") else None
+        if linked_chat:
+            return {"id": linked_chat["id"]}
     chat = await db.create_chat(title=title)
+    if job:
+        saved["chat_id"] = chat["id"]
+        await db._get_db().execute("UPDATE jobs SET request = ? WHERE id = ?", (json.dumps(request), job["id"]))
+        await db._get_db().commit()
     return {"id": chat["id"]}
 
 
