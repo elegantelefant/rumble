@@ -1,10 +1,75 @@
 # ABOUTME: Tests for stateless AI endpoints (clarify, translate, summarise, chat_title).
 # ABOUTME: Validates request parsing, LLM dispatch, JSON response structure.
 
+import asyncio
+import json
+from unittest.mock import patch
+
+import pytest
+
+
+def test_review_prompt_requests_overview_summary():
+    from services import prompts
+
+    assert '"summary"' in prompts.REVIEW
+    assert "2-3 sentences" in prompts.REVIEW
+    assert "document's purpose, parties, and principal risks" in prompts.REVIEW
+    assert "rather than just a document heading" in prompts.REVIEW
+
+
+async def test_review_job_completes_with_overview_prompt(client):
+    from services import jobs
+
+    response = await client.post("/review", json={
+        "text": "Consulting agreement between Acme and Birch.",
+    })
+    assert response.status_code == 200
+    job_id = response.json()["job_id"]
+    await asyncio.wait_for(jobs._tasks[job_id], timeout=1)
+
+    result = await client.get(f"/review/{job_id}/result")
+    assert result.status_code == 200
+    data = result.json()
+    assert data["status"] == "completed"
+    assert data["result"]["summary"]
+    assert data["result"]["repaired"] is False
+
+
+@pytest.mark.parametrize("summary", [
+    (
+        "This agreement governs consulting services between Acme and Birch. "
+        "Its principal risks are uncapped liability and unclear payment deadlines."
+    ),
+    (
+        "This agreement governs consulting services. "
+        "Acme provides the services to Birch. "
+        "Uncapped liability and unclear payment deadlines are the principal risks."
+    ),
+])
+async def test_review_preserves_multi_sentence_summary(summary):
+    from models.generated import ReviewRequest
+    from routes.jobs import _run_review
+    from services import llm, prompts
+
+    async def fake_review(user_text, system_prompt):
+        assert user_text == "Consulting agreement between Acme and Birch."
+        assert system_prompt == prompts.REVIEW
+        return json.dumps({
+            "summary": summary,
+            "issues": [{"kind": "risk", "message": "Uncapped liability"}],
+        })
+
+    # Restore the shared LLM mock before its fixture tears down.
+    with patch.object(llm, "run_single_turn", new=fake_review):
+        result = await _run_review(ReviewRequest(text="Consulting agreement between Acme and Birch."))
+
+    assert result["summary"] == summary
+    assert result["issues"][0]["message"] == "Uncapped liability"
+    assert result["repaired"] is False
+
 
 def test_invalid_model_output_is_not_logged(caplog):
     from pydantic import BaseModel, Field
-
     from routes.ai import _drop_invalid_optional_fields
 
     class ModelOutput(BaseModel):
