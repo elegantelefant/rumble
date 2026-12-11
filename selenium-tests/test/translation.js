@@ -18,26 +18,21 @@ describe("Translation", function () {
     expect(await h1.getText()).to.equal("Translation");
   });
 
-  it("shows pre-populated translation job", async function () {
+  it("starts without demo translation history", async function () {
     const driver = getDriver();
-    const page = await driver.findElement(By.css("main"));
-    const text = await page.getText();
-    await screenshot("translation_pre_populated_job");
-    expect(text).to.match(/french|english|fr|en/i);
+    const jobs = await driver.findElements(By.css("main aside > ul > li"));
+    await screenshot("translation_empty_history");
+    expect(jobs).to.have.length(0);
   });
 
-  it("source language dropdown exists", async function () {
+  it("offers a target language while detecting the source automatically", async function () {
     const driver = getDriver();
-    const selects = await driver.findElements(By.css("select"));
-    await screenshot("translation_source_dropdown");
-    expect(selects.length).to.be.greaterThanOrEqual(2);
-  });
-
-  it("target language dropdown exists", async function () {
-    const driver = getDriver();
-    const selects = await driver.findElements(By.css("select"));
+    const selects = await driver.findElements(By.css("main select"));
     await screenshot("translation_target_dropdown");
-    expect(selects.length).to.be.greaterThanOrEqual(2);
+    expect(selects).to.have.length(1);
+    const options = await selects[0].findElements(By.css("option"));
+    const values = await Promise.all(options.map((option) => option.getAttribute("value")));
+    expect(values).to.deep.equal(["en", "es", "fr", "de", "zh"]);
   });
 
   it("source text area exists", async function () {
@@ -71,17 +66,10 @@ describe("Translation", function () {
     expect(text).to.match(/jurisdiction|legal|accuracy|not.*substitute/i);
   });
 
-  it("model selector is present", async function () {
+  it("translation output is read-only", async function () {
     const driver = getDriver();
-    const page = await driver.findElement(By.css("main"));
-    const text = await page.getText();
-    await screenshot("translation_model_selector");
-
-    // The view has a "Model" label with a <select>
-    expect(text).to.match(/model/i);
-
-    // Verify there's a select for model (at least 3 selects: source lang, target lang, model)
-    const selects = await driver.findElements(By.css("select"));
-    expect(selects.length).to.be.greaterThanOrEqual(3);
+    const output = await driver.findElement(By.css("main textarea[readonly]"));
+    await screenshot("translation_readonly_output");
+    expect(await output.getAttribute("readonly")).to.not.be.null;
   });
 });

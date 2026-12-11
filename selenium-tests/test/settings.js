@@ -1,9 +1,9 @@
 // ABOUTME: Selenium tests for Settings view.
-// ABOUTME: Covers spec §9 — tabs, providers, storage, sync.
+// ABOUTME: Covers spec §9 — tabs, providers, and workspace storage.
 
 import { By } from "selenium-webdriver";
 import { expect } from "chai";
-import { getDriver, navigateTo, waitFor, screenshot } from "./helpers.js";
+import { getDriver, navigateTo, screenshot } from "./helpers.js";
 
 describe("Settings", function () {
   before(async function () {
@@ -19,7 +19,7 @@ describe("Settings", function () {
   });
 
   describe("tab navigation", function () {
-    it("shows four tab buttons", async function () {
+    it("shows the two supported tab buttons", async function () {
       const driver = getDriver();
       const page = await driver.findElement(By.css("main"));
       const text = await page.getText();
@@ -28,23 +28,24 @@ describe("Settings", function () {
       expect(text).to.include("Templates");
       // The built app has no Appearance tab: nothing reads those settings.
       expect(text).to.not.match(/appearance/i);
-      expect(text).to.include("Sync");
+      expect(text).to.not.include("Sync");
+      const tabs = await driver.findElements(By.xpath("//main//button[contains(., 'Providers & API keys') or contains(., 'Templates & workspace storage')]"));
+      expect(tabs).to.have.length(2);
     });
 
     it("clicking each tab switches content", async function () {
       const driver = getDriver();
 
-      const syncTab = await driver.findElement(
-        By.xpath("//button[contains(text(),'Sync')]"),
+      const storageTab = await driver.findElement(
+        By.xpath("//button[contains(.,'Templates & workspace storage')]"),
       );
-      await screenshot("settings_before_sync_tab");
-      await syncTab.click();
-      await new Promise((r) => setTimeout(r, 200));
-      await screenshot("settings_sync_tab_active");
-
-      let page = await driver.findElement(By.css("main"));
-      let text = await page.getText();
-      expect(text).to.match(/sync|server|connection/i);
+      await storageTab.click();
+      await screenshot("settings_storage_tab_active");
+      const page = await driver.findElement(By.css("main"));
+      const text = await page.getText();
+      expect(text).to.include("Template library");
+      expect(text).to.include("Templates folder");
+      expect(text).to.include("Workspace path");
     });
   });
 
@@ -59,7 +60,7 @@ describe("Settings", function () {
       await screenshot("settings_providers_tab");
     });
 
-    it("shows pre-populated Ollama entry", async function () {
+    it("shows the Local Ollama processing mode", async function () {
       const driver = getDriver();
       const page = await driver.findElement(By.css("main"));
       const text = await page.getText();
@@ -67,13 +68,12 @@ describe("Settings", function () {
       expect(text).to.match(/ollama/i);
     });
 
-    it("shows provider selection options", async function () {
+    it("keeps unavailable hosted processing modes disabled", async function () {
       const driver = getDriver();
-      const page = await driver.findElement(By.css("main"));
-      const text = await page.getText();
-      await screenshot("settings_providers_options");
-      expect(text).to.match(/openai/i);
-      expect(text).to.match(/anthropic/i);
+      for (const mode of ["byok", "premium"]) {
+        const radio = await driver.findElement(By.css(`input[name="backend-mode"][value="${mode}"]`));
+        expect(await radio.isEnabled()).to.be.false;
+      }
     });
 
     // BYOK is not selectable in the built app, so neither is adding a provider secret.
@@ -83,50 +83,6 @@ describe("Settings", function () {
       const text = await page.getText();
       await screenshot("settings_providers_local_config");
       expect(text).to.not.include("Add provider secret");
-    });
-  });
-
-  describe("sync tab", function () {
-    before(async function () {
-      const driver = getDriver();
-      const tab = await driver.findElement(
-        By.xpath("//button[contains(text(),'Sync')]"),
-      );
-      await tab.click();
-      await new Promise((r) => setTimeout(r, 200));
-      await screenshot("settings_sync_tab_loaded");
-    });
-
-    it("shows sync enable checkbox", async function () {
-      const driver = getDriver();
-      const checkboxes = await driver.findElements(
-        By.css('input[type="checkbox"]'),
-      );
-      await screenshot("settings_sync_checkbox");
-      expect(checkboxes.length).to.be.greaterThan(0);
-    });
-
-    it("shows team code", async function () {
-      const driver = getDriver();
-      const inputs = await driver.findElements(By.css("main input.input"));
-      await screenshot("settings_sync_team_code");
-      let found = false;
-      for (const input of inputs) {
-        const val = await input.getAttribute("value");
-        if (val && val.includes("SilverEcho951")) {
-          found = true;
-          break;
-        }
-      }
-      expect(found, "SilverEcho951 should appear in an input value").to.be.true;
-    });
-
-    it("test connection button exists", async function () {
-      const driver = getDriver();
-      const page = await driver.findElement(By.css("main"));
-      const text = await page.getText();
-      await screenshot("settings_sync_test_connection");
-      expect(text).to.match(/test connection/i);
     });
   });
 

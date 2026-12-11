@@ -18,20 +18,19 @@ describe("Research Assistant", function () {
     expect(await h1.getText()).to.equal("Research Assistant");
   });
 
-  it("shows pre-populated threads", async function () {
+  it("starts without demo research threads", async function () {
     const driver = getDriver();
-    const page = await driver.findElement(By.css("main"));
-    const text = await page.getText();
-    await screenshot("research_threads");
-    expect(text.length).to.be.greaterThan(50);
+    const cards = await driver.findElements(By.css("main aside > ul > li"));
+    await screenshot("research_empty_threads");
+    expect(cards).to.have.length(0);
   });
 
-  it("model selector is present with Ollama default", async function () {
+  it("model selector asks for configuration without the sidecar", async function () {
     const driver = getDriver();
     const page = await driver.findElement(By.css("main"));
     const text = await page.getText();
     await screenshot("research_model_selector");
-    expect(text).to.match(/ollama|model/i);
+    expect(text).to.include("Select a model (configure in Settings)");
   });
 
   it("new thread button exists", async function () {
@@ -57,44 +56,22 @@ describe("Research Assistant", function () {
     expect(text).to.match(/api key/i);
   });
 
-  it("clicking a thread activates it", async function () {
+  it("creating and selecting a thread activates its conversation", async function () {
     const driver = getDriver();
-    const threadItems = await driver.findElements(
-      By.xpath("//main//button[contains(@class,'rounded')]"),
-    );
-    await screenshot("research_before_thread_click");
-    if (threadItems.length > 0) {
-      await threadItems[0].click();
-      await new Promise((r) => setTimeout(r, 300));
-      await screenshot("research_after_thread_click");
-      const page = await driver.findElement(By.css("main"));
-      const text = await page.getText();
-      expect(text.length).to.be.greaterThan(50);
-    }
-  });
-
-  it("thread status badges are visible", async function () {
-    const driver = getDriver();
-    await navigateTo("/research");
-    await screenshot("research_status_badges_before");
-
-    const page = await driver.findElement(By.css("main"));
-    const text = await page.getText();
-    await screenshot("research_status_badges");
-
-    // Pre-seeded threads have statuses: "complete", "running", "draft"
-    // Displayed as "Complete", "In Progress", "Draft"
-    const hasStatusBadge =
-      /Complete/i.test(text) ||
-      /In Progress/i.test(text) ||
-      /Draft/i.test(text);
-    expect(hasStatusBadge).to.be.true;
+    const newThread = await driver.findElement(By.xpath("//main//button[normalize-space(.)='New Thread']"));
+    await newThread.click();
+    const card = await driver.findElement(By.xpath("//main//aside//button[contains(.,'Untitled research thread')]"));
+    await card.click();
+    await screenshot("research_new_thread_active");
+    expect(await card.getText()).to.match(/draft/i);
+    const message = await driver.findElement(By.css("main .message-assistant"));
+    expect(await message.getText()).to.include("Ready whenever you are.");
   });
 
   it("submitting empty prompt does nothing", async function () {
     const driver = getDriver();
     await navigateTo("/research");
-    // First thread is auto-selected; wait for messages to render
+    // The thread created above is selected; wait for messages to render
     await new Promise((r) => setTimeout(r, 500));
 
     // Ensure textarea is empty by clearing via JS to guarantee v-model sync

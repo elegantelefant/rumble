@@ -43,15 +43,18 @@ jobs:
 
       - name: Selenium (Linux)
         if: matrix.platform == 'ubuntu-22.04'
-        run: xvfb-run npm test
+        shell: bash
+        continue-on-error: false
+        run: xvfb-run --auto-servernum npm test
         working-directory: selenium-tests
         env:
           SKIP_BUILD: "1"
+          E2E_SCREENSHOT_DIR: ${{ runner.temp }}/e2e-screenshots
 
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-screenshots-${{ matrix.platform }}
-          path: e2e-screenshots/
+          path: ${{ runner.temp }}/e2e-screenshots/
           if-no-files-found: ignore
