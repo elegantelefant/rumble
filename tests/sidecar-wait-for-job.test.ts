@@ -155,6 +155,7 @@ describe("job progress in views", () => {
         })
         try {
           if (kind === "draft") {
+            await wrapper.find('input[placeholder="Company name"]').setValue("Acme Ltd")
             await wrapper.find('input[placeholder="Full name"]').setValue("Jane Doe")
             await wrapper.find('input[type="date"]').setValue("2026-01-01")
             await wrapper.find('input[placeholder="$100,000"]').setValue("120000")

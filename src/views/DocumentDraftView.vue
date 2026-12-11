@@ -29,6 +29,7 @@ type FieldConfig = {
 
 const templateFields: Record<string, FieldConfig[]> = {
   employment: [
+    { key: "employerName", label: "Employer Name", placeholder: "Company name", aliases: ["Employer", "Company", "Name of Employer"] },
     { key: "employeeName", label: "Employee Name", placeholder: "Full name", aliases: ["Name of Employee", "Full Name"] },
     { key: "startDate", label: "Start Date", type: "date", aliases: ["Commencement Date"] },
     { key: "salary", label: "Salary", placeholder: "$100,000", aliases: ["Compensation", "Annual Salary", "Base Salary"] },
