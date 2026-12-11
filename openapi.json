@@ -44895,6 +44895,10 @@
             "type": "integer",
             "title": "Maxbriefcasesaves"
           },
+          "maxBriefcases": {
+            "type": "integer",
+            "title": "Maxbriefcases"
+          },
           "maxSharePermission": {
             "type": "integer",
             "title": "Maxsharepermission"
@@ -45004,6 +45008,7 @@
           "apiKeyRequestsPerMinute",
           "maxJurisdictions",
           "maxBriefcaseSaves",
+          "maxBriefcases",
           "maxSharePermission",
           "hasResearchTool",
           "hasCommercialUse",
