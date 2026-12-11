@@ -65,12 +65,12 @@ describe("Document Draft", function () {
     expect(text).to.match(/word|pdf|export/i);
   });
 
-  it("data privacy notice is visible", async function () {
+  it("privacy notice waits for a known processing mode", async function () {
     const driver = getDriver();
     const page = await driver.findElement(By.css("main"));
     const text = await page.getText();
     await screenshot("draft_privacy_notice");
-    expect(text).to.match(/privacy|local|confidential|device/i);
+    expect(text).to.not.include("Your data stays on this device.");
   });
 
   it("clicking NDA template switches context", async function () {

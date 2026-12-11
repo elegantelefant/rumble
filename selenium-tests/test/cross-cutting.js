@@ -1,9 +1,9 @@
 // ABOUTME: Selenium tests for cross-cutting concerns: toast system and KeepAlive state preservation.
 // ABOUTME: Covers spec §10 (toasts) and §11 (navigation state preservation).
 
-import { By, until } from "selenium-webdriver";
+import { By } from "selenium-webdriver";
 import { expect } from "chai";
-import { getDriver, navigateTo, waitFor } from "./helpers.js";
+import { getDriver, navigateTo } from "./helpers.js";
 
 // Toast elements have pointer-events-auto + cursor-pointer + rounded-lg classes.
 // This combo is unique to toast items inside the ToastProvider container.
@@ -93,51 +93,16 @@ describe("Toast System", function () {
 });
 
 describe("KeepAlive State Preservation", function () {
-  it("Document Review preserves chat input across navigation", async function () {
+  it("Document Review preserves the custom prompt across navigation", async function () {
     const driver = getDriver();
-
-    // Navigate to Document Review
     await navigateTo("/review");
-    await new Promise((r) => setTimeout(r, 300));
-
-    // Click the pre-seeded session to activate chat
-    const sessionEl = await driver.findElement(
-      By.xpath("//*[contains(text(),'Contract_2024.pdf')]"),
-    );
-    await sessionEl.click();
-    await new Promise((r) => setTimeout(r, 600));
-
-    // Find a text input/textarea for chat and type into it
-    const inputs = await driver.findElements(
-      By.css("main input[type='text'], main textarea"),
-    );
-    expect(inputs.length, "Expected at least one chat input").to.be.greaterThan(0);
-
-    const chatInput = inputs[inputs.length - 1]; // Usually the last input is the chat input
-    await chatInput.clear();
-    await chatInput.sendKeys("test keepalive text");
-
-    // Navigate away to settings
+    const prompt = await driver.findElement(By.css("main textarea"));
+    await prompt.clear();
+    await prompt.sendKeys("test keepalive text");
     await navigateTo("/settings");
-    await new Promise((r) => setTimeout(r, 300));
-
-    // Navigate back to Document Review
     await navigateTo("/review");
-    await new Promise((r) => setTimeout(r, 600));
-
-    // Check the input value is preserved
-    const inputsAfter = await driver.findElements(
-      By.css("main input[type='text'], main textarea"),
-    );
-    let preserved = false;
-    for (const input of inputsAfter) {
-      const val = await input.getAttribute("value");
-      if (val && val.includes("test keepalive text")) {
-        preserved = true;
-        break;
-      }
-    }
-    expect(preserved, "Chat input text should be preserved after navigation").to.be.true;
+    const restored = await driver.findElement(By.css("main textarea"));
+    expect(await restored.getAttribute("value")).to.equal("test keepalive text");
   });
 
   it("Research preserves prompt textarea across navigation", async function () {

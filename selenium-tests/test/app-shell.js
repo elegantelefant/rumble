@@ -3,7 +3,7 @@
 
 import { By, Key, until } from "selenium-webdriver";
 import { expect } from "chai";
-import { getDriver, navigateTo, waitFor, waitForText, screenshot } from "./helpers.js";
+import { getDriver, navigateTo, waitFor, screenshot } from "./helpers.js";
 
 describe("AppShell — Sidebar", function () {
   it("sidebar is visible with branding", async function () {
@@ -26,34 +26,19 @@ describe("AppShell — Sidebar", function () {
     expect(text).to.include("Research");
     expect(text).to.include("Document Draft");
     expect(text).to.include("Translation");
-    expect(text).to.include("Evidence Review");
+    expect(text).to.not.include("Evidence Review");
     expect(text).to.include("Settings");
   });
 
-  it("evidence review is marked coming soon", async function () {
+  it("shows no demo identity or unverified confidentiality claim", async function () {
     const driver = getDriver();
-    const sidebar = await driver.findElement(By.css("aside"));
+    const sidebar = await driver.findElement(By.css('aside[aria-label="Main navigation"]'));
     const text = await sidebar.getText();
-    await screenshot("sidebar_coming_soon");
-    expect(text).to.include("Coming Soon");
-  });
-
-  it("shows user info card", async function () {
-    const driver = getDriver();
-    await screenshot("sidebar_user_card");
-    const sidebar = await driver.findElement(By.css("aside"));
-    const text = await sidebar.getText();
-    expect(text).to.include("CoastalTower238");
-    expect(text).to.include("SilverEcho951");
-    expect(text).to.include("Rumble v0.1.0a");
-  });
-
-  it("shows confidentiality tagline", async function () {
-    const driver = getDriver();
-    const sidebar = await driver.findElement(By.css("aside"));
-    const text = await sidebar.getText();
-    await screenshot("sidebar_confidentiality_tagline");
-    expect(text.toLowerCase()).to.include("confidential ai tools");
+    await screenshot("sidebar_without_host");
+    expect(text).to.include("Rumble");
+    expect(text).to.not.include("CoastalTower238");
+    expect(text).to.not.include("SilverEcho951");
+    expect(text).to.not.include("Your data stays on this device.");
   });
 
   it("can navigate to each active route via sidebar", async function () {
@@ -134,28 +119,7 @@ describe("AppShell — Sidebar", function () {
     expect(newOrder[1]).to.equal(firstLabel);
   });
 
-  it("evidence review click does not navigate", async function () {
-    const driver = getDriver();
-    const reviewBtn = await driver.findElement(
-      By.xpath("//aside//button[.//div[text()='Document Review']]"),
-    );
-    await reviewBtn.click();
-    await driver.wait(
-      until.elementLocated(By.xpath("//h1[text()='Document Review']")),
-      5000,
-    );
-    await screenshot("sidebar_before_evidence_click");
 
-    const evidenceBtn = await driver.findElement(
-      By.xpath("//aside//button[.//div[text()='Evidence Review']]"),
-    );
-    await evidenceBtn.click();
-    await screenshot("sidebar_after_evidence_click");
-
-    const h1 = await driver.findElement(By.css("h1"));
-    const text = await h1.getText();
-    expect(text).to.equal("Document Review");
-  });
 });
 
 describe("AppShell — TopBar", function () {
@@ -164,7 +128,7 @@ describe("AppShell — TopBar", function () {
     const header = await driver.findElement(By.css("header"));
     const text = await header.getText();
     await screenshot("topbar_confidentiality");
-    expect(text.toLowerCase()).to.include("local & confidential");
+    expect(text.toLowerCase()).to.include("mode unavailable");
   });
 
   it("shows shortcuts button", async function () {
@@ -176,17 +140,11 @@ describe("AppShell — TopBar", function () {
     expect(btn).to.exist;
   });
 
-  it("user avatar chip shows initials", async function () {
+  it("hides the user chip when no identity is loaded", async function () {
     const driver = getDriver();
-    await screenshot("topbar_avatar_before");
-    const chip = await driver.findElement(
-      By.css('header [aria-label="Current user"]'),
-    );
-    const avatar = await chip.findElement(By.css(".rounded-full.h-8.w-8"));
-    const initials = await avatar.getText();
-    await screenshot("topbar_avatar_initials");
-    expect(initials).to.match(/^[A-Z]{1,3}$/);
-    expect(initials).to.equal("CT");
+    await screenshot("topbar_without_identity");
+    const chips = await driver.findElements(By.css('header [aria-label="Current user"]'));
+    expect(chips).to.have.length(0);
   });
 });
 
@@ -282,7 +240,7 @@ describe("AppShell — Command Palette", function () {
     await screenshot("palette_arrow_initial");
 
     let options = await driver.findElements(By.css('[role="option"]'));
-    let firstSelected = await options[0].getAttribute("aria-selected");
+    const firstSelected = await options[0].getAttribute("aria-selected");
     expect(firstSelected).to.equal("true");
 
     const input = await driver.findElement(By.css("#palette-search"));
@@ -291,7 +249,7 @@ describe("AppShell — Command Palette", function () {
     await screenshot("palette_arrow_down");
 
     options = await driver.findElements(By.css('[role="option"]'));
-    let secondSelected = await options[1].getAttribute("aria-selected");
+    const secondSelected = await options[1].getAttribute("aria-selected");
     expect(secondSelected).to.equal("true");
 
     await input.sendKeys(Key.ESCAPE);
@@ -310,6 +268,7 @@ describe("AppShell — Command Palette", function () {
     await screenshot("palette_before_enter");
 
     const input = await driver.findElement(By.css("#palette-search"));
+    await input.sendKeys("Go to Research");
     await input.sendKeys(Key.ENTER);
     await new Promise((r) => setTimeout(r, 500));
     await screenshot("palette_after_enter");
@@ -331,6 +290,8 @@ describe("AppShell — Command Palette", function () {
     await waitFor('[role="dialog"][aria-label="Command palette"]');
     await screenshot("palette_before_click_option");
 
+    const input = await driver.findElement(By.css("#palette-search"));
+    await input.sendKeys("Go to Document Review");
     const option = await driver.findElement(By.css('[role="option"]'));
     await option.click();
     await new Promise((r) => setTimeout(r, 500));
