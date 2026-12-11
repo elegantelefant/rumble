@@ -27,6 +27,7 @@ beforeEach(() => {
 })
 
 async function fillAndGenerate(wrapper: ReturnType<typeof mountDraft>) {
+  await wrapper.find('input[placeholder="Company name"]').setValue("Acme Ltd")
   await wrapper.find('input[placeholder="Full name"]').setValue("Jane Doe")
   await wrapper.find('input[type="date"]').setValue("2025-01-01")
   await wrapper.find('input[placeholder="$100,000"]').setValue("120000")
@@ -60,6 +61,13 @@ describe("DocumentDraftView", () => {
     expect(wrapper.text()).toContain("Service Contract")
   })
 
+  it("shows Employer Name first with the Company name placeholder", () => {
+    const wrapper = mountDraft()
+    const employerField = wrapper.findAll("form label")[0]
+    expect(employerField.find("span").text()).toBe("Employer Name")
+    expect(employerField.find("input").attributes("placeholder")).toBe("Company name")
+  })
+
   it("shows validation error when required field is empty on blur", async () => {
     const wrapper = mountDraft()
     const nameInput = wrapper.find('input[placeholder="Full name"]')
@@ -86,6 +94,7 @@ describe("DocumentDraftView", () => {
   it("shows errors for all required fields on Generate Draft click", async () => {
     const wrapper = mountDraft()
     await wrapper.find("button.btn-primary").trigger("click")
+    expect(wrapper.text()).toContain("Employer name is required")
     expect(wrapper.text()).toContain("Employee name is required")
     expect(wrapper.text()).toContain("Start date is required")
     expect(wrapper.text()).toContain("Salary is required")
@@ -95,6 +104,7 @@ describe("DocumentDraftView", () => {
   it("does not show errors when all required fields are filled", async () => {
     const wrapper = mountDraft()
 
+    await wrapper.find('input[placeholder="Company name"]').setValue("Acme Ltd")
     await wrapper.find('input[placeholder="Full name"]').setValue("Jane Doe")
     await wrapper.find('input[type="date"]').setValue("2025-01-01")
     await wrapper.find('input[placeholder="$100,000"]').setValue("120000")
@@ -141,6 +151,7 @@ describe("DocumentDraftView fields payload", () => {
     expect(createDraftJob).toHaveBeenCalledWith(
       expect.objectContaining({
         fields: [
+          { key: "employerName", label: "Employer Name", type: undefined, value: "Acme Ltd", aliases: ["Employer", "Company", "Name of Employer"] },
           { key: "employeeName", label: "Employee Name", type: undefined, value: "Jane Doe", aliases: ["Name of Employee", "Full Name"] },
           { key: "startDate", label: "Start Date", type: "date", value: "2025-01-01", aliases: ["Commencement Date"] },
           { key: "salary", label: "Salary", type: undefined, value: "120000", aliases: ["Compensation", "Annual Salary", "Base Salary"] },
