@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 vi.mock("../src/api/sidecar", () => ({
+  listReviewSessions: vi.fn().mockResolvedValue([]),
   createChat: vi.fn(),
   createReviewJob: vi.fn(),
   extractDocument: vi.fn(),

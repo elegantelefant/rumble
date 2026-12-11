@@ -4,7 +4,8 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import sampleNda from "../assets/sample-nda.txt?raw";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { createChat, createReviewJob, extractDocument, seedContext, streamMessage, waitForJob } from "../api/sidecar";
+import { createChat, createReviewJob, extractDocument, getChat, listReviewSessions, seedContext, streamMessage, waitForJob } from "../api/sidecar";
+import type { ReviewFile } from "../api/sidecar";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
 import type { ChatMessage } from "../types/chat";
@@ -31,14 +32,7 @@ onMounted(loadBackendMode);
 
 type ReviewStatus = "idle" | "running" | "ready";
 
-type UploadedFile = {
-  id: string;
-  name: string;
-  size: number;
-  lastReviewedAt: string;
-  prompt?: string;
-  isSample?: boolean;
-};
+type UploadedFile = ReviewFile;
 
 type ReviewSession = {
   file: UploadedFile;
@@ -75,6 +69,30 @@ const activeSession = computed(() =>
 );
 
 const activeMessages = computed(() => activeSession.value?.messages ?? []);
+
+onMounted(async () => {
+  try {
+    for (const saved of await listReviewSessions()) {
+      // A late history response must keep uploads made while it was loading.
+      // Retries share a file id; the newest saved job wins.
+      if (sessions.value[saved.file.id]) continue;
+      sessions.value[saved.file.id] = {
+        file: saved.file,
+        messages: [],
+        summary: "",
+        reviewStatus: saved.status === "failed" ? "idle" : "running",
+        elapsedMs: 0,
+        chatId: saved.chat_id,
+        fileText: saved.text,
+      };
+      if (saved.status !== "failed") {
+        void queueInitialReview(saved.file, saved.text, saved.job_id);
+      }
+    }
+  } catch (error) {
+    console.error("Failed to load review history from sidecar:", error);
+  }
+});
 
 function triggerFilePicker() {
   fileInputRef.value?.click();
@@ -215,14 +233,15 @@ function formatReviewIssue(issue: ReviewIssue, index: number): string {
   return lines.join("\n");
 }
 
-async function queueInitialReview(file: UploadedFile, fileText: string) {
+async function queueInitialReview(file: UploadedFile, fileText: string, savedJobId?: string) {
   try {
     syncingCount.value++;
 
     // 1. Create a review job with the document text
-    const jobResponse = await createReviewJob({
+    const jobResponse = savedJobId ? { job_id: savedJobId } : await createReviewJob({
       text: fileText,
       instructions: file.prompt ?? undefined,
+      context: { review_session: file },
     });
 
     const session = sessions.value[file.id];
@@ -268,15 +287,28 @@ async function queueInitialReview(file: UploadedFile, fileText: string) {
     }
 
     // 4. Create a chat session for follow-up questions
-    const chat = await createChat(file.name);
-    session.chatId = chat.id;
+    const chat = session.chatId ? await getChat(session.chatId) : null;
+    session.chatId = chat?.id ?? (await createChat(file.name, jobResponse.job_id)).id;
 
     // Seed the chat with the document context so follow-ups have context,
     // without a second model call over the whole document
-    await seedContext(chat.id, `I've uploaded a document called "${file.name}". Here is the text:\n\n${fileText}\n\nThe initial review summary is:\n${summary}`);
+    const context = `I've uploaded a document called "${file.name}". Here is the text:\n\n${fileText}\n\nThe initial review summary is:\n${summary}`;
+    if (!chat?.messages.length) {
+      await seedContext(session.chatId, context);
+    } else {
+      // The context turn supplies the model with the document; it was never
+      // shown in the workspace. Restore only the visible follow-up turns.
+      const messages = chat.messages[0]?.content === context ? chat.messages.slice(1) : chat.messages;
+      session.messages.push(...messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        timestamp: new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      })));
+    }
 
     session.reviewStatus = "ready";
-    session.file.lastReviewedAt = new Date().toISOString();
+    if (!savedJobId) session.file.lastReviewedAt = new Date().toISOString();
   } catch (error) {
     console.error(error);
     const session = sessions.value[file.id];

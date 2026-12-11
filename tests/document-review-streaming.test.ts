@@ -9,6 +9,8 @@ import {
   createChat,
   createReviewJob,
   extractDocument,
+  getChat,
+  listReviewSessions,
   seedContext,
   sendMessage,
   streamMessage,
@@ -22,6 +24,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../src/api/sidecar", () => ({
   createChat: vi.fn(),
   createReviewJob: vi.fn(),
+  getChat: vi.fn(),
+  listReviewSessions: vi.fn(),
   extractDocument: vi.fn(),
   seedContext: vi.fn(),
   sendMessage: vi.fn(),
@@ -31,6 +35,7 @@ vi.mock("../src/api/sidecar", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(listReviewSessions).mockResolvedValue([])
   vi.mocked(invoke).mockResolvedValue("ollama")
   vi.mocked(extractDocument).mockResolvedValue("clause one")
   vi.mocked(createReviewJob).mockResolvedValue({ job_id: "job-1" } as never)
@@ -62,6 +67,161 @@ describe("DocumentReviewView review chat seeding", () => {
     expect(seedContext).toHaveBeenCalledTimes(1)
     expect(vi.mocked(seedContext).mock.calls[0][0]).toBe("chat-1")
     expect(vi.mocked(seedContext).mock.calls[0][1]).toContain("clause one")
+    expect(createChat).toHaveBeenCalledWith("contract.txt", "job-1")
+    expect(createReviewJob).toHaveBeenCalledWith({
+      text: "clause one",
+      instructions: undefined,
+      context: { review_session: expect.objectContaining({ name: "contract.txt", size: 10 }) },
+    })
+  })
+})
+
+const savedSession = {
+  job_id: "saved-job",
+  status: "completed",
+  text: "Private saved document text.",
+  chat_id: "saved-chat",
+  file: {
+    id: "saved-file",
+    name: "saved-contract.pdf",
+    size: 1234,
+    lastReviewedAt: "2026-12-10T12:00:00Z",
+    prompt: "Focus on renewal",
+    isSample: true,
+  },
+}
+
+function mountReview() {
+  return mount(DocumentReviewView, {
+    global: { provide: { [TOAST_KEY as symbol]: { addToast: vi.fn() } } },
+  })
+}
+
+async function openSavedSession(wrapper: ReturnType<typeof mountReview>) {
+  await flushPromises()
+  await wrapper.findAll("button").find((button) => button.text().includes("saved-contract.pdf"))!.trigger("click")
+  await flushPromises()
+}
+
+describe("DocumentReviewView saved sessions", () => {
+  it("restores the document, review and visible chat after remount and continues the saved chat", async () => {
+    // A new mount has no in-memory session state, just the sidecar records.
+    const previous = mountReview()
+    await flushPromises()
+    previous.unmount()
+    vi.mocked(listReviewSessions).mockResolvedValue([savedSession])
+    vi.mocked(waitForJob).mockResolvedValue({
+      status: "completed",
+      result: { summary: "Saved summary.", issues: [{ kind: "risk", message: "Automatic renewal." }] },
+    } as never)
+    const context = `I've uploaded a document called "saved-contract.pdf". Here is the text:\n\n${savedSession.text}\n\nThe initial review summary is:\nSaved summary.`
+    vi.mocked(getChat).mockResolvedValue({
+      id: "saved-chat",
+      title: "saved-contract.pdf",
+      created_at: savedSession.file.lastReviewedAt,
+      messages: [
+        { id: "context", chat_id: "saved-chat", role: "user", content: context, created_at: savedSession.file.lastReviewedAt },
+        { id: "q", chat_id: "saved-chat", role: "user", content: "Can I terminate early?", created_at: savedSession.file.lastReviewedAt },
+        { id: "a", chat_id: "saved-chat", role: "assistant", content: "With 30 days notice.", created_at: savedSession.file.lastReviewedAt },
+      ],
+    })
+    vi.mocked(streamMessage).mockResolvedValue("Yes, in writing.")
+
+    const wrapper = mountReview()
+    await openSavedSession(wrapper)
+
+    expect(listReviewSessions).toHaveBeenCalledTimes(2)
+    expect(waitForJob).toHaveBeenCalledWith("review", "saved-job", expect.any(Function))
+    expect(getChat).toHaveBeenCalledWith("saved-chat")
+    expect(wrapper.text()).toContain("Saved summary.")
+    expect(wrapper.text()).toContain("Automatic renewal.")
+    expect(wrapper.text()).toContain("Can I terminate early?")
+    expect(wrapper.text()).toContain("With 30 days notice.")
+    expect(wrapper.text()).toContain("1.2 KB")
+    expect(wrapper.text()).toContain("Sample document — synthetic NDA with fictional parties.")
+    expect(wrapper.text()).toContain("Initial review complete")
+    expect(wrapper.text()).not.toContain(savedSession.text)
+    expect(createReviewJob).not.toHaveBeenCalled()
+    expect(createChat).not.toHaveBeenCalled()
+    expect(seedContext).not.toHaveBeenCalled()
+
+    await wrapper.find("#document-question").setValue("Must notice be in writing?")
+    await wrapper.find("form").trigger("submit")
+    await flushPromises()
+    expect(streamMessage).toHaveBeenCalledWith("saved-chat", "Must notice be in writing?", expect.any(Function))
+    expect(wrapper.text()).toContain("Yes, in writing.")
+    wrapper.unmount()
+  })
+
+  it("finishes an interrupted saved review without creating another review job", async () => {
+    vi.mocked(listReviewSessions).mockResolvedValue([{ ...savedSession, status: "running", chat_id: null }])
+    let finish!: (value: Awaited<ReturnType<typeof waitForJob>>) => void
+    vi.mocked(waitForJob).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const wrapper = mountReview()
+    await openSavedSession(wrapper)
+    expect(wrapper.text()).toContain("Review in progress")
+    expect(createReviewJob).not.toHaveBeenCalled()
+    finish({ status: "completed", result: { summary: "Recovered review.", issues: [] } } as never)
+    await flushPromises()
+    expect(createChat).toHaveBeenCalledWith("saved-contract.pdf", "saved-job")
+    expect(seedContext).toHaveBeenCalledWith("chat-1", expect.stringContaining(savedSession.text))
+    expect(wrapper.text()).toContain("Recovered review.")
+    wrapper.unmount()
+  })
+
+  it("keeps failed saved sessions available for an explicit retry", async () => {
+    vi.mocked(listReviewSessions).mockResolvedValue([{ ...savedSession, status: "failed", chat_id: null }])
+    const wrapper = mountReview()
+    await flushPromises()
+    expect(wrapper.text()).toContain("Awaiting review")
+    expect(createReviewJob).not.toHaveBeenCalled()
+    vi.mocked(waitForJob).mockResolvedValue({ status: "completed", result: { summary: "Retried.", issues: [] } } as never)
+    await openSavedSession(wrapper)
+    expect(createReviewJob).toHaveBeenCalledWith({
+      text: savedSession.text,
+      instructions: "Focus on renewal",
+      context: { review_session: savedSession.file },
+    })
+    expect(wrapper.text()).toContain("Retried.")
+    wrapper.unmount()
+  })
+
+  it("merges delayed history with a new upload and shows only the newest retry", async () => {
+    let load!: (value: Awaited<ReturnType<typeof listReviewSessions>>) => void
+    vi.mocked(listReviewSessions).mockReturnValue(new Promise((resolve) => { load = resolve }))
+    const wrapper = await mountWithReadySession()
+    load([savedSession, { ...savedSession, job_id: "older-retry" }])
+    await flushPromises()
+    expect(wrapper.text()).toContain("contract.txt")
+    expect(wrapper.findAll("button").filter((button) => button.text().includes("saved-contract.pdf"))).toHaveLength(1)
+    expect(waitForJob).not.toHaveBeenCalledWith("review", "older-retry", expect.any(Function))
+    // Hydration must keep the uploaded document selected.
+    expect(wrapper.find("#document-question").exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it("still accepts new uploads when saved history cannot be loaded", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.mocked(listReviewSessions).mockRejectedValue(new Error("sidecar restarting"))
+    const wrapper = await mountWithReadySession()
+    expect(wrapper.text()).toContain("Summary.")
+    expect(createReviewJob).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+    logged.mockRestore()
+  })
+})
+
+it("routes saved review history and chat links through the sidecar API", async () => {
+  const api = await vi.importActual<typeof import("../src/api/sidecar")>("../src/api/sidecar")
+  vi.mocked(invoke).mockResolvedValueOnce({ sessions: [savedSession] })
+  await expect(api.listReviewSessions()).resolves.toEqual([savedSession])
+  expect(invoke).toHaveBeenLastCalledWith("api_call", {
+    method: "GET", path: "/review/sessions", body: null, params: null,
+  })
+  vi.mocked(invoke).mockResolvedValueOnce({ id: "saved-chat" })
+  await api.createChat("saved-contract.pdf", "saved-job")
+  expect(invoke).toHaveBeenLastCalledWith("api_call", {
+    method: "POST", path: "/chats", body: { title: "saved-contract.pdf", review_job_id: "saved-job" }, params: null,
   })
 })
 

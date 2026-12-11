@@ -38,10 +38,10 @@ export type SidecarChatDetail = SidecarChat & {
   messages: SidecarMessage[];
 };
 
-export async function createChat(title?: string): Promise<SidecarChat> {
+export async function createChat(title?: string, reviewJobId?: string): Promise<SidecarChat> {
   return apiClient<SidecarChat>("/chats", {
     method: "POST",
-    body: JSON.stringify(title ? { title } : {}),
+    body: JSON.stringify({ ...(title ? { title } : {}), ...(reviewJobId ? { review_job_id: reviewJobId } : {}) }),
   });
 }
 
@@ -176,6 +176,29 @@ export async function createReviewJob(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export type ReviewFile = {
+  id: string;
+  name: string;
+  size: number;
+  lastReviewedAt: string;
+  prompt?: string;
+  isSample?: boolean;
+};
+
+export type SavedReviewSession = {
+  job_id: string;
+  status: string;
+  file: ReviewFile;
+  text: string;
+  chat_id: string | null;
+};
+
+/** Review documents and chat links still inside the job retention window. */
+export async function listReviewSessions(): Promise<SavedReviewSession[]> {
+  const response = await apiClient<{ sessions: SavedReviewSession[] }>("/review/sessions", { method: "GET" });
+  return response.sessions;
 }
 
 export async function createResearchJob(

@@ -143,8 +143,9 @@ async def _run_review(request: ReviewRequest) -> dict:
     context_parts = []
     if request.instructions:
         context_parts.append(f"Instructions: {request.instructions}")
-    if request.context:
-        context_parts.append(f"Context: {json.dumps(request.context)}")
+    context = {key: value for key, value in (request.context or {}).items() if key != "review_session"}
+    if context:
+        context_parts.append(f"Context: {json.dumps(context)}")
     user_text = "\n".join([request.text, *context_parts]) if context_parts else request.text
 
     raw = await llm.run_single_turn(user_text, prompts.REVIEW)
@@ -180,6 +181,68 @@ async def create_review(body: ReviewRequest) -> JobCreatedResponse:
         status="queued",
         poll_url=f"/review/{job['id']}/result",
     )
+
+
+@router.get("/review/sessions")
+async def list_review_sessions() -> dict:
+    sessions = []
+    legacy_chats = None
+    # Use the same cutoff and ordering as the other views' saved jobs.
+    for entry in (await list_jobs(type="review")).jobs:
+        job = await db.get_job(entry.id)
+        if not job:
+            continue
+        try:
+            request = json.loads(job["request"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(request, dict) or not isinstance(request.get("text"), str):
+            continue
+        context = request.get("context") or {}
+        saved = context.get("review_session", {}) if isinstance(context, dict) else {}
+        if not isinstance(saved, dict):
+            saved = {}
+        if not saved and job.get("result") and entry.status == "completed":
+            # Older reviews have no explicit link, but their first chat turn
+            # contains the exact document and summary. Match both, never just
+            # a filename that another document could share.
+            if legacy_chats is None:
+                legacy_chats = []
+                for chat in await db.list_chats():
+                    messages = await db.get_messages(chat["id"])
+                    if messages and messages[0]["role"] == "user":
+                        legacy_chats.append((chat, messages[0]["content"]))
+            try:
+                result = json.loads(job["result"])
+                summary = result.get("summary") or "Review complete."
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            for chat, first_turn in legacy_chats:
+                expected = (
+                    f"I've uploaded a document called \"{chat['title']}\". Here is the text:\n\n"
+                    f'{request["text"]}\n\nThe initial review summary is:\n{summary}'
+                )
+                if first_turn == expected:
+                    saved = {"chat_id": chat["id"], "name": chat["title"]}
+                    break
+        chat_id = saved.get("chat_id")
+        if chat_id and not await db.get_chat(chat_id):
+            chat_id = None
+        sessions.append({
+            "job_id": entry.id,
+            "status": entry.status,
+            "text": request["text"],
+            "chat_id": chat_id,
+            "file": {
+                "id": saved.get("id", entry.id),
+                "name": saved.get("name", "Document Review"),
+                "size": saved.get("size", len(request["text"].encode("utf-8"))),
+                "lastReviewedAt": entry.completed_at or entry.created_at,
+                "prompt": request.get("instructions"),
+                "isSample": saved.get("isSample", False),
+            },
+        })
+    return {"sessions": sessions}
 
 
 _VALID_ISSUE_KINDS = {"risk", "ambiguity", "missing", "style", "other"}
@@ -323,7 +386,7 @@ def _job_query(request: str | None) -> str | None:
 
 
 @router.get("/jobs", response_model=JobListResponse)
-async def list_jobs(type: str | None = None, status: str | None = None) -> JobListResponse:  # noqa: A002 -- the contract's query names
+async def list_jobs(type: str | None = None, status: str | None = None) -> JobListResponse:
     """Jobs still inside the retention window, newest first, so the views restore their history on relaunch.
     The purge runs only at startup; the cutoff here keeps a long-running sidecar from listing expired jobs."""
     cutoff = (datetime.now(UTC) - timedelta(days=db.job_retention_days())).isoformat()
