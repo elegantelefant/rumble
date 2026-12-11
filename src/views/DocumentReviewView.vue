@@ -57,6 +57,7 @@ const syncingCount = ref(0);
 const isSyncingBackend = computed(() => syncingCount.value > 0);
 const sendingCount = ref(0);
 const isSending = computed(() => sendingCount.value > 0);
+const IS_DEV_BUILD = import.meta.env.DEV;
 const showApiDocs = ref(false);
 
 const sessions = ref<Record<string, ReviewSession>>({});
@@ -379,6 +380,7 @@ const workflowSteps = [
       <div class="flex items-start gap-3 md:items-center">
         <span v-if="modeKnown" class="badge-trust">{{ confidentiality.label }}</span>
         <button
+          v-if="IS_DEV_BUILD"
           class="btn-secondary flex items-center gap-2 text-xs"
           type="button"
           @click="() => (showApiDocs = !showApiDocs)"
@@ -553,9 +555,6 @@ const workflowSteps = [
               <span v-if="isSyncingBackend" class="flex items-center gap-2 text-xs text-[var(--primary-500)]">
                 <span class="spinner"></span> Syncing with backend...
               </span>
-              <button class="btn-secondary text-xs" type="button">
-                Export Session
-              </button>
             </div>
           </header>
 

@@ -214,14 +214,9 @@ async function generateDraft() {
   }
 }
 
-async function exportDraft(format: "word" | "pdf") {
+async function exportDraft() {
   if (!draftResult.value) {
     toasts.addToast("Generate a draft before exporting.", "info");
-    return;
-  }
-
-  if (format === "pdf") {
-    toasts.addToast("PDF export is coming soon.", "info");
     return;
   }
 
@@ -246,7 +241,6 @@ async function exportDraft(format: "word" | "pdf") {
         <h1 class="h1">Document Draft</h1>
         <p class="body-muted">Generate drafts from your local templates.</p>
       </div>
-      <button class="btn-secondary" type="button" @click="toasts.addToast('Template management coming soon.', 'info')">Manage Templates</button>
     </header>
 
     <div class="grid gap-6 lg:grid-cols-[2fr,3fr]">
@@ -268,7 +262,6 @@ async function exportDraft(format: "word" | "pdf") {
           </button>
         </div>
         <p v-if="folderNotice" class="mt-3 text-xs text-[var(--primary-500)]">{{ folderNotice }}</p>
-        <button class="btn-secondary mt-4 w-full" type="button" @click="toasts.addToast('Template browsing coming soon.', 'info')">Browse Local Templates...</button>
 
         <h2 v-if="draftHistory.length" class="caption-uppercase mt-6">Recent Drafts</h2>
         <ul v-if="draftHistory.length" class="mt-3 space-y-2">
@@ -320,8 +313,7 @@ async function exportDraft(format: "word" | "pdf") {
             <span v-if="!isGenerating">Generate Draft</span>
             <span v-else class="flex items-center gap-2"><span class="spinner"></span>Preparing…</span>
           </button>
-          <button class="btn-secondary" @click="exportDraft('word')">Export to Word</button>
-          <button class="btn-secondary" @click="exportDraft('pdf')">Export to PDF</button>
+          <button class="btn-secondary" @click="exportDraft()">Export to Word</button>
         </div>
 
         <p v-if="isGenerating && elapsedMs >= 60_000" role="status" class="body-muted">

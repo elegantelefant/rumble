@@ -114,10 +114,15 @@ describe("DocumentDraftView", () => {
     expect(templateButtons[1].classes()).toContain("bg-[var(--primary-200)]")
   })
 
-  it("renders export buttons", () => {
+  it("offers Word export only", () => {
     const wrapper = mountDraft()
     expect(wrapper.text()).toContain("Export to Word")
-    expect(wrapper.text()).toContain("Export to PDF")
+    expect(wrapper.text()).not.toContain("Export to PDF")
+  })
+
+  it("has no Manage Templates button", () => {
+    const wrapper = mountDraft()
+    expect(wrapper.text()).not.toContain("Manage Templates")
   })
 })
 
@@ -196,27 +201,6 @@ describe("DocumentDraftView export", () => {
       "Generate a draft before exporting.",
       "info",
     )
-  })
-
-  it("shows coming soon toast for PDF export and does not invoke", async () => {
-    vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-1" } as never)
-    vi.mocked(waitForJob).mockResolvedValue({
-      status: "completed",
-      result: { draft: "Sample draft text.", warnings: [] },
-    } as never)
-
-    const wrapper = mountDraft()
-    await fillAndGenerate(wrapper)
-    // Mount reads the backend mode for the confidentiality notice; isolate
-    // the export click's own effect on invoke from that unrelated read.
-    vi.mocked(invoke).mockClear()
-
-    const buttons = wrapper.findAll("button")
-    const exportPdfButton = buttons.find((b) => b.text() === "Export to PDF")!
-    await exportPdfButton.trigger("click")
-
-    expect(invoke).not.toHaveBeenCalled()
-    expect(mockAddToast).toHaveBeenCalledWith("PDF export is coming soon.", "info")
   })
 
   it("calls export_draft_docx with draft text once generated", async () => {
@@ -390,7 +374,6 @@ describe("DocumentDraftView templates folder", () => {
       "Non-Disclosure Agreement",
       "Service Contract",
       "Firm NDA",
-      "Browse Local Templates...",
     ])
   })
 

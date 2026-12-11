@@ -81,16 +81,19 @@ beforeEach(() => {
   vi.mocked(listJobs).mockResolvedValue([])
 })
 
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
 describe("ResearchView", () => {
   it("renders page title", () => {
     const wrapper = mountResearch()
     expect(wrapper.find("h1").text()).toBe("Research Assistant")
   })
 
-  it("renders initial threads in sidebar", () => {
+  it("starts with no research threads", () => {
     const wrapper = mountResearch()
-    expect(wrapper.text()).toContain("Tax compliance for SaaS contracts")
-    expect(wrapper.text()).toContain("GDPR data retention checklist")
+    expect(wrapper.findAll("aside button").map((b) => b.text())).toEqual(["New Thread"])
   })
 
   it("renders workflow notes", () => {
@@ -111,15 +114,21 @@ describe("ResearchView", () => {
 
   it("switches active thread on click", async () => {
     const wrapper = mountResearch()
+    const newThreadBtn = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
+    await newThreadBtn.trigger("click")
+    await newThreadBtn.trigger("click")
     const threadButtons = wrapper.findAll("aside button")
     // Click the second thread
-    await threadButtons[1].trigger("click")
+    await threadButtons[2].trigger("click")
     // Verify active styling — the second thread should have the active border
-    expect(threadButtons[1].classes()).toContain("border-[var(--accent-500)]")
+    expect(wrapper.findAll("aside button")[2].classes()).toContain("border-[var(--accent-500)]")
   })
 
   it("the active thread's border is not cancelled by a transparent one", async () => {
     const wrapper = mountResearch()
+    const newThreadBtn = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
+    await newThreadBtn.trigger("click")
+    await newThreadBtn.trigger("click")
     const threadButtons = wrapper.findAll("aside li > button")
     await threadButtons[1].trigger("click")
     expect(threadButtons[1].classes()).not.toContain("border-transparent")
@@ -127,6 +136,9 @@ describe("ResearchView", () => {
 
   it("inactive threads keep a transparent border", async () => {
     const wrapper = mountResearch()
+    const newThreadBtn = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
+    await newThreadBtn.trigger("click")
+    await newThreadBtn.trigger("click")
     const threadButtons = wrapper.findAll("aside li > button")
     await threadButtons[1].trigger("click")
     expect(threadButtons[0].classes()).toContain("border-transparent")
@@ -149,15 +161,28 @@ describe("ResearchView", () => {
     expect(mockAddToast).not.toHaveBeenCalled()
   })
 
-  it("shows thread status badges", () => {
+  it("shows a new thread as a draft", async () => {
     const wrapper = mountResearch()
-    expect(wrapper.text()).toContain("Complete")
-    expect(wrapper.text()).toContain("In Progress")
+    await wrapper.findAll("button").find((b) => b.text() === "New Thread")!.trigger("click")
+    expect(wrapper.find("aside li").text()).toContain("Draft")
   })
 
-  it("renders API surface toggle button", () => {
+  it("sends a question asked before any thread exists", async () => {
+    const wrapper = mountResearch()
+    await wrapper.find("textarea").setValue("Is a verbal contract binding?")
+    await wrapper.findAll("button").find((b) => b.text() === "Start Research")!.trigger("click")
+    expect(wrapper.text()).toContain("Is a verbal contract binding?")
+  })
+
+  it("renders API surface toggle button in a dev build", () => {
     const wrapper = mountResearch()
     expect(wrapper.text()).toContain("API surface")
+  })
+
+  it("hides the API surface toggle in a packaged build", () => {
+    vi.stubEnv("DEV", false)
+    const wrapper = mountResearch()
+    expect(wrapper.text()).not.toContain("API surface")
   })
 
   it("renders research question textarea", () => {

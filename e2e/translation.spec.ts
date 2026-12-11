@@ -13,9 +13,9 @@ test.describe("Translation", () => {
     await expect(page.getByText("Draft Quality")).toBeVisible();
   });
 
-  test("shows translation history with pre-seeded job", async ({ page }) => {
-    await expect(page.getByText("→ EN")).toBeVisible();
-    await expect(page.getByText("Veuillez confirmer")).toBeVisible();
+  test("starts with no translation history", async ({ page }) => {
+    await expect(page.getByRole("heading", { name: "Translation history" })).toBeVisible();
+    await expect(page.locator("main aside button")).toHaveCount(0);
   });
 
   test("only target language selector is present", async ({ page }) => {

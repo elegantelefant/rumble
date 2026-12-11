@@ -6,12 +6,13 @@ import TranslationView from "../src/views/TranslationView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
 import { flushPromises } from "@vue/test-utils"
-import { getJobResult, listJobs } from "../src/api/sidecar"
+import { getJobResult, listJobs, translate } from "../src/api/sidecar"
 
 vi.mock("../src/api/sidecar", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/api/sidecar")>()),
   listJobs: vi.fn(),
   getJobResult: vi.fn(),
+  translate: vi.fn(),
 }))
 
 vi.mock("../src/modules/backend/backendClient", () => ({
@@ -43,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe("TranslationView", () => {
@@ -65,31 +67,40 @@ describe("TranslationView", () => {
     expect(wrapper.text()).toContain("Translate")
   })
 
-  it("renders job history in sidebar", () => {
+  it("starts with no translation history", () => {
     const wrapper = mountTranslation()
-    expect(wrapper.text()).toContain("→ EN")
-    expect(wrapper.text()).not.toContain("FR → EN")
+    expect(wrapper.findAll("aside button")).toHaveLength(0)
   })
 
-  it("labels each history row with the target language alone, never a source language", () => {
+  it("labels each history row with the target language alone, never a source language", async () => {
+    vi.mocked(translate).mockResolvedValue({ translated_text: "Please confirm." } as never)
     const wrapper = mountTranslation()
+    await flushPromises()
+    await wrapper.find("select").setValue("en")
+    await wrapper.findAll("textarea")[0].setValue("Veuillez confirmer.")
+    await wrapper.findAll("button").find((b) => b.text() === "Translate")!.trigger("click")
+    await flushPromises()
+
     const labels = wrapper.findAll("li button > div > span:first-child").map(span => span.text())
-    expect(labels.length).toBeGreaterThan(0)
-    expect(labels.every(label => /^→ [A-Z]{2}$/.test(label))).toBe(true)
+    expect(labels).toEqual(["→ EN"])
   })
 
-  it("the active job's border is not cancelled by a transparent one", () => {
+  it("the active job's border is not cancelled by a transparent one", async () => {
+    vi.mocked(translate).mockResolvedValue({ translated_text: "Please confirm." } as never)
     const wrapper = mountTranslation()
+    await flushPromises()
+    await wrapper.findAll("textarea")[0].setValue("Veuillez confirmer.")
+    await wrapper.findAll("button").find((b) => b.text() === "Translate")!.trigger("click")
+    await flushPromises()
+
     const active = wrapper.findAll("aside li > button").find((b) => b.classes().includes("border-[var(--accent-500)]"))
-    expect(active?.classes()).not.toContain("border-transparent")
+    expect(active).toBeDefined()
+    expect(active!.classes()).not.toContain("border-transparent")
   })
 
-  it("populates editor from initial job", () => {
+  it("starts with an empty source text", () => {
     const wrapper = mountTranslation()
-    // The initial job's input text should appear in the source textarea
-    const textareas = wrapper.findAll("textarea")
-    const sourceTextarea = textareas[0]
-    expect(sourceTextarea.element.value).toContain("Veuillez confirmer")
+    expect(wrapper.findAll("textarea")[0].element.value).toBe("")
   })
 
   it("does not translate with empty source text", async () => {
@@ -115,9 +126,15 @@ describe("TranslationView", () => {
     expect(wrapper.text()).toContain("Translation history")
   })
 
-  it("renders API surface toggle", () => {
+  it("renders API surface toggle in a dev build", () => {
     const wrapper = mountTranslation()
     expect(wrapper.text()).toContain("API surface")
+  })
+
+  it("hides the API surface toggle in a packaged build", () => {
+    vi.stubEnv("DEV", false)
+    const wrapper = mountTranslation()
+    expect(wrapper.text()).not.toContain("API surface")
   })
 
   it("renders translation notes", () => {
@@ -130,7 +147,6 @@ describe("TranslationView", () => {
       { id: "job-t1", type: "translate", status: "completed", query: "Le contrat est résilié.", created_at: "2026-12-08T09:00:00+00:00" },
     ])
     vi.mocked(getJobResult).mockResolvedValue({ id: "job-t1", status: "completed", result: { translated_text: "The contract is terminated." } } as never)
-    vi.stubGlobal("confirm", () => true)  // the sample entry's text is in the editor
     const wrapper = mountTranslation()
     await flushPromises()
 
@@ -156,7 +172,7 @@ describe("TranslationView", () => {
     expect(restored.text()).not.toContain("→")
   })
 
-  it("lists restored translations above the sample entry", async () => {
+  it("lists restored translations without adding sample history", async () => {
     vi.mocked(listJobs).mockResolvedValue([
       { id: "job-t1", type: "translate", status: "completed", query: "Le contrat est résilié.", created_at: "2026-12-08T09:00:00+00:00" },
     ])
@@ -166,7 +182,8 @@ describe("TranslationView", () => {
 
     const history = wrapper.findAll("aside li button").map((b) => b.text())
     expect(history[0]).toContain("Le contrat est résilié.")
-    expect(history[1]).toContain("Veuillez confirmer")
+    expect(history).toHaveLength(1)
+    expect(wrapper.text()).not.toContain("Veuillez confirmer")
   })
 
   it("restores the other translations when one job's result cannot be read", async () => {

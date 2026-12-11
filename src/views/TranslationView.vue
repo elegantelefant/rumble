@@ -22,21 +22,11 @@ type TranslationJob = {
 const targetLanguage = ref("es");
 const sourceText = ref("");
 const translatedText = ref("");
+const IS_DEV_BUILD = import.meta.env.DEV;
 const showApiDocs = ref(false);
 const isTranslating = ref(false);
 
-const jobs = ref<TranslationJob[]>([
-  {
-    id: generateId(),
-    targetLanguage: "en",
-    inputText: "Veuillez confirmer la politique de conservation des données pour les dossiers clients.",
-    outputText:
-      "Please confirm the data retention policy for client records.",
-    status: "complete",
-    createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-    lastUpdated: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-  },
-]);
+const jobs = ref<TranslationJob[]>([]);
 
 const sampleJobIds = new Set(jobs.value.map((job) => job.id));
 
@@ -178,7 +168,7 @@ const dashboardNotes = [
       </div>
     </header>
 
-    <button class="btn-secondary text-xs" type="button" @click="showApiDocs = !showApiDocs">
+    <button v-if="IS_DEV_BUILD" class="btn-secondary text-xs" type="button" @click="showApiDocs = !showApiDocs">
       {{ showApiDocs ? "Hide API surface" : "API surface" }}
     </button>
 
