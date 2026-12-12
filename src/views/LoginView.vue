@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import BrandLogo from "../components/BrandLogo.vue";
+import BreathMark from "../components/BreathMark.vue";
 
 const passphrase = ref("");
 const remember = ref(true);
@@ -37,7 +38,7 @@ async function handleSubmit() {
       <div class="flex flex-col items-center space-y-3 text-center">
         <BrandLogo />
         <div class="text-xs uppercase tracking-[0.32em] text-[var(--primary-500)]">Secure access</div>
-        <div class="body-muted">Enter Rumble by Elefant — all data stays on your machine.</div>
+        <div class="body-muted">Enter Rumble by Elefant. All data stays on your machine.</div>
       </div>
 
       <form class="space-y-4" @submit.prevent="handleSubmit">
@@ -62,7 +63,10 @@ async function handleSubmit() {
 
         <button type="submit" class="btn-primary w-full" :disabled="loading">
           <span v-if="!loading">Enter Rumble</span>
-          <span v-else class="loading">Authenticating...</span>
+          <span v-else class="flex items-center gap-2">
+            <BreathMark />
+            <span>Authenticating...</span>
+          </span>
         </button>
       </form>
 
