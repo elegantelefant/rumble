@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.209"
+    "version": "0.371.210"
   },
   "paths": {
     "/health": {
@@ -22764,7 +22764,7 @@
           "citations"
         ],
         "summary": "Contrary Authority Check",
-        "description": "User-triggered check (#3423 Increment 2a): for each cited authority, ask the\nedge_treatments cache whether a later judgment moved against it.\n\nNever automatic \u2014 no chat/agent path calls `find_contrary_authority` (see\ntests/services/test_contrary_authority.py's \"never automatic\" test); ask-first\nis enforced by this route having no automatic caller, not by a request flag.\n\n`edge_treatments` is corpus-level reference data with no RLS (see its\nmigration), so this reads via `get_admin_session` rather than a tenant\nsession \u2014 the same dependency `doctrine.py`'s free, unmetered read seam uses.\nNo `require_credits`/`require_quota` beside the router's own `require_full_seat`:\none indexed PG read, no model, no Elasticsearch, same free-by-construction\nclass as `precedent_bank_health`.",
+        "description": "Check cited judgments for contrary authority.\n\nFor each corpus id, reports whether a later judgment in Elefant's corpus\ntreated it adversely, listing every adverse citing judgment, worst\ntreatment first. Send 1 to 200 ids. The check uses no credits.",
         "operationId": "contrary_authority_check",
         "requestBody": {
           "content": {
@@ -22809,7 +22809,7 @@
           }
         },
         "x-stability": "best-effort",
-        "x-consumer": "fe"
+        "x-consumer": "partner"
       }
     },
     "/api/v1/citations/history": {
@@ -42132,7 +42132,7 @@
           "treatment": {
             "type": "string",
             "title": "Treatment",
-            "description": "edge_treatment_grader.Treatment ladder value"
+            "description": "How the later judgment treated the authority, for example `overruled`"
           },
           "citerLegisId": {
             "anyOf": [
@@ -42155,7 +42155,8 @@
                 "type": "null"
               }
             ],
-            "title": "Citercitation"
+            "title": "Citercitation",
+            "description": "Citation of the judgment that treated it adversely"
           },
           "quote": {
             "anyOf": [
@@ -42167,7 +42168,7 @@
               }
             ],
             "title": "Quote",
-            "description": "Bare excerpt from cached evidence"
+            "description": "Short excerpt from that judgment showing the treatment"
           }
         },
         "additionalProperties": false,
@@ -42188,7 +42189,7 @@
             "maxItems": 200,
             "minItems": 1,
             "title": "Legisids",
-            "description": "Corpus legis ids the answer/document relies on"
+            "description": "Corpus ids (legisId) of the judgments to check, 1 to 200"
           }
         },
         "additionalProperties": false,
@@ -42197,7 +42198,7 @@
           "legisIds"
         ],
         "title": "ContraryAuthorityCheckRequest",
-        "description": "Corpus case ids to check for contrary/adverse subsequent treatment.\n\nNever reached automatically \u2014 this is the request body of the sole caller of\n`services.contrary_authority.find_contrary_authority`, and the user must\ntrigger it explicitly (owner decision, #3423)."
+        "description": "Corpus ids of the judgments to check for contrary authority."
       },
       "ContraryAuthorityCheckResponse": {
         "properties": {
@@ -42206,7 +42207,8 @@
               "$ref": "#/components/schemas/ContraryAuthorityFindingResponse"
             },
             "type": "array",
-            "title": "Findings"
+            "title": "Findings",
+            "description": "One finding per requested corpus id"
           }
         },
         "additionalProperties": false,
@@ -42214,13 +42216,15 @@
         "required": [
           "findings"
         ],
-        "title": "ContraryAuthorityCheckResponse"
+        "title": "ContraryAuthorityCheckResponse",
+        "description": "Contrary-authority findings, one per requested id."
       },
       "ContraryAuthorityFindingResponse": {
         "properties": {
           "legisId": {
             "type": "string",
-            "title": "Legisid"
+            "title": "Legisid",
+            "description": "Corpus id of the checked judgment"
           },
           "status": {
             "type": "string",
@@ -42229,7 +42233,8 @@
               "clean",
               "not_on_record"
             ],
-            "title": "Status"
+            "title": "Status",
+            "description": "`adverse` when a later judgment treated it adversely, `clean` when later treatment was graded and none was adverse, `not_on_record` when no later treatment has been graded yet"
           },
           "adverseCiters": {
             "items": {
@@ -42237,7 +42242,7 @@
             },
             "type": "array",
             "title": "Adverseciters",
-            "description": "Every cached adverse citing judgment, ordered by worst treatment first; empty unless status is 'adverse'"
+            "description": "Every adverse citing judgment, worst treatment first; empty unless status is `adverse`"
           }
         },
         "additionalProperties": false,
