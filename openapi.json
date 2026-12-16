@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.210"
+    "version": "0.371.216"
   },
   "paths": {
     "/health": {
@@ -5965,6 +5965,92 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotificationListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/notifications/whats-new-reads": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List Whats New Reads",
+        "description": "List the What's new entries the current user has read.",
+        "operationId": "list_whats_new_reads",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsNewReadsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      },
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark Whats New Read",
+        "description": "Mark What's new entries read for the current user.",
+        "operationId": "mark_whats_new_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatsNewReadsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
                 }
               }
             }
@@ -31580,6 +31666,24 @@
             ],
             "title": "Verdict"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "wrong_source",
+                  "inaccurate",
+                  "wrong_jurisdiction",
+                  "incomplete",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "refId": {
             "type": "string",
             "maxLength": 128,
@@ -31622,6 +31726,17 @@
             "type": "integer",
             "title": "Findings",
             "default": 0
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
           },
           "items": {
             "items": {
@@ -38091,14 +38206,15 @@
                 "items": {
                   "type": "string"
                 },
-                "type": "array"
+                "type": "array",
+                "maxItems": 10
               },
               {
                 "type": "null"
               }
             ],
             "title": "Fileids",
-            "description": "Document attachments from the presign and confirm upload flow, by file id. Their text is added to the turn as context. The preferred path for PDF, text and markdown attachments: unlike content_blocks, the file stays in the Documents repository."
+            "description": "Document attachments from the presign and confirm upload flow, by file id, at most 10. Their text is added to the turn as context, each file with a fair share of the turn's budget and listed in an attachment manifest. The preferred path for PDF, text and markdown attachments: unlike content_blocks, the file stays in the Documents repository."
           },
           "jurisdiction": {
             "anyOf": [
@@ -53227,6 +53343,12 @@
             "description": "Whether Atticus mode can be started.",
             "default": false
           },
+          "hasRumbleRelay": {
+            "type": "boolean",
+            "title": "Hasrumblerelay",
+            "description": "Whether this seat's plan includes the Rumble Managed Relay.",
+            "default": false
+          },
           "usage": {
             "anyOf": [
               {
@@ -53841,6 +53963,14 @@
           "icon": {
             "type": "string",
             "title": "Icon"
+          },
+          "creditMultipliers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Creditmultipliers",
+            "description": "Credit multiplier of the model this family resolves to, keyed by the use a family picker submits for (ask_elf, review_document, draft_document, mammoth_request)."
           }
         },
         "additionalProperties": false,
@@ -53926,6 +54056,12 @@
             "type": "boolean",
             "title": "Confidentialrestricted",
             "default": false
+          },
+          "creditMultiplier": {
+            "type": "integer",
+            "title": "Creditmultiplier",
+            "description": "Whole number every credit price is multiplied by when the user picks this model (#15552); 1 for models priced within the base credit rate.",
+            "default": 1
           }
         },
         "additionalProperties": false,
@@ -64088,6 +64224,46 @@
           "createdAt"
         ],
         "title": "WebhookSubscriptionResponse"
+      },
+      "WhatsNewReadsRequest": {
+        "properties": {
+          "slugs": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Slugs",
+            "description": "What's new entry slugs to mark read: one entry, or every entry for Mark all as read."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slugs"
+        ],
+        "title": "WhatsNewReadsRequest"
+      },
+      "WhatsNewReadsResponse": {
+        "properties": {
+          "slugs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Slugs",
+            "description": "Slugs of the What's new entries the signed-in user has read, sorted."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slugs"
+        ],
+        "title": "WhatsNewReadsResponse"
       },
       "StreamEvent": {
         "discriminator": {
