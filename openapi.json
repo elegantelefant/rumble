@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.216"
+    "version": "0.371.217"
   },
   "paths": {
     "/health": {
@@ -43791,6 +43791,12 @@
             "minLength": 1,
             "title": "Prompt",
             "description": "Instructions for what to draft."
+          },
+          "ephemeral": {
+            "type": "boolean",
+            "title": "Ephemeral",
+            "description": "Return the draft without a saved document, version, export or notification.",
+            "default": false
           },
           "draftSessionId": {
             "anyOf": [
