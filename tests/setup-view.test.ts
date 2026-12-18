@@ -91,7 +91,7 @@ describe("SetupView", () => {
       })
       expect(extractDocument).toHaveBeenCalledTimes(1)
       expect(sampleNda).toContain("MUTUAL NON-DISCLOSURE AGREEMENT")
-      expect(wrapper.text()).toContain("Sample document — synthetic NDA with fictional parties.")
+      expect(wrapper.text()).toContain("Sample document: synthetic NDA with fictional parties.")
       expect(wrapper.text()).toContain("Review in progress")
     } finally {
       wrapper.unmount()

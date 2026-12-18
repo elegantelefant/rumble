@@ -9,6 +9,7 @@ import { useModels } from "../composables/models";
 import { useToast } from "../composables/toast";
 import type { ChatMessage } from "../types/chat";
 import { generateId, formatTimestamp } from "../utils/ids";
+import BreathMark from "../components/BreathMark.vue";
 
 type ResearchThread = {
   id: string;
@@ -211,7 +212,7 @@ async function submitPrompt() {
     const result = await waitForResearch(job.report_id);
 
     if (result.status === "failed") {
-      throw new Error("Research failed — the AI could not process this query.");
+      throw new Error("Research failed: the AI could not process this query.");
     }
 
     const answer = result.result ?? "No findings returned.";
@@ -267,7 +268,7 @@ const workflowNotes = [
     <header class="flex flex-col gap-2">
       <h1 class="h1">Research Assistant</h1>
       <p class="body-muted">
-        Draft research outlines and issue framing with your selected model. Responses are AI-generated without live legal database access — verify authorities independently.
+        Draft research outlines and issue framing with your selected model. Responses are AI-generated without live legal database access: verify authorities independently.
         Need live legal verification?
         <a
           :href="ELEFANT_URL"
@@ -388,7 +389,10 @@ const workflowNotes = [
             />
           </div>
           <div class="flex items-center justify-between">
-            <button class="btn-primary" type="button" :disabled="activeThread?.isResearching" @click="submitPrompt">Start Research</button>
+            <button class="btn-primary" type="button" :disabled="activeThread?.isResearching" @click="submitPrompt">
+              <BreathMark v-if="activeThread?.isResearching" />
+              <span>Start Research</span>
+            </button>
             <span class="text-xs text-[var(--primary-500)]">
               Verify AI-generated research notes against primary legal sources before relying on them.
             </span>

@@ -1,15 +1,16 @@
 <script setup lang="ts">
-// ABOUTME: First-launch setup page — checks Rumble's local service, then Ollama, and guides the user.
+// ABOUTME: First-launch setup page: checks Rumble's local service, then Ollama, and guides the user.
 // ABOUTME: Accessible at /setup, auto-redirected to on first launch if Ollama isn't ready.
 
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { health, ready, listModels, sidecarStatus, type SidecarStatus } from "../api/sidecar";
 import { setupVerified } from "../router";
-// Setup only ever configures Ollama — it runs before any other mode is
-// reachable — so it reads the local state directly rather than the current
+// Setup only ever configures Ollama (it runs before any other mode is
+// reachable), so it reads the local state directly rather than the current
 // (possibly still-unread) backend mode.
 import { CONFIDENTIALITY } from "../composables/backendMode";
+import BreathMark from "../components/BreathMark.vue";
 
 type SetupState = "checking" | "no-service" | "no-ollama" | "no-models" | "ready";
 
@@ -121,7 +122,7 @@ onMounted(checkStatus);
         v-if="state === 'checking'"
         class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 text-center shadow-sm"
       >
-        <div class="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-[var(--primary-200)] border-t-[var(--accent-500)]" />
+        <BreathMark size="md" class="mx-auto mb-4" />
         <p class="text-[var(--primary-600)]">Checking your setup...</p>
       </div>
 
@@ -172,7 +173,7 @@ onMounted(checkStatus);
               <div>
                 <p class="font-medium">Start Ollama</p>
                 <p class="text-[var(--primary-500)]">
-                  Open the Ollama app. It runs in the background — you should see its icon in your menu bar or system tray.
+                  Open the Ollama app. It runs in the background, and you should see its icon in your menu bar or system tray.
                 </p>
               </div>
             </li>
@@ -209,7 +210,7 @@ onMounted(checkStatus);
           <div>
             <h2 class="text-xl font-semibold text-[var(--primary-900)]">Pull a model</h2>
             <p class="mt-1 text-sm text-[var(--primary-500)]">
-              Ollama is running, but you need at least one AI model. We recommend <span class="font-mono font-medium">llama3.2</span> — it's fast, capable, and only 2 GB.
+              Ollama is running, but you need at least one AI model. We recommend <span class="font-mono font-medium">llama3.2</span>: it's fast, capable, and only 2 GB.
             </p>
           </div>
 
@@ -233,7 +234,7 @@ onMounted(checkStatus);
             class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="checkStatus"
           >
-            I've pulled a model — check again
+            I've pulled a model, check again
           </button>
         </div>
       </div>

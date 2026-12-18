@@ -4,6 +4,7 @@ import { Channel, Resource, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useToast } from "../composables/toast";
 import { generateId } from "../utils/ids";
+import BreathMark from "../components/BreathMark.vue";
 import {
   backendMode,
   CONFIDENTIALITY,
@@ -613,7 +614,7 @@ const selectedProviderDetails = computed(() =>
         <button class="btn-primary" type="submit" :disabled="isSaving || !isLoaded">
           <span v-if="!isSaving">Save settings</span>
           <span v-else class="flex items-center gap-2">
-            <span class="spinner"></span>
+            <BreathMark />
             Saving...
           </span>
         </button>
