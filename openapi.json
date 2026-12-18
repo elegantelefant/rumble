@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.217"
+    "version": "0.371.218"
   },
   "paths": {
     "/health": {
@@ -61525,7 +61525,7 @@
             },
             "type": "array",
             "title": "Rows",
-            "description": "One row per document reviewed, with `label`, `cells` keyed by column key (empty if the row failed), `error` (null unless the row failed) and `truncated`."
+            "description": "One row per document reviewed, with `label`, `source_id`, `source_kind` (`document`, `clause`, `corpus` or `inline`), `cells` keyed by column key (empty if the row failed), `error` (null unless the row failed) and `truncated`."
           }
         },
         "type": "object",
