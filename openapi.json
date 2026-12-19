@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.218"
+    "version": "0.371.219"
   },
   "paths": {
     "/health": {
@@ -30586,6 +30586,82 @@
         "x-consumer": "fe"
       }
     },
+    "/api/v1/compliance/programmes/{programme_id}/review-calendar": {
+      "get": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Get Compliance Review Calendar",
+        "description": "List a compliance programme and its controls ordered by next review due.",
+        "operationId": "get_compliance_review_calendar",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceReviewCalendarResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
     "/api/v1/compliance/programmes/{programme_id}/word-pack": {
       "get": {
         "tags": [
@@ -41923,6 +41999,100 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ComplianceProgrammeUpdateRequest"
+      },
+      "ComplianceReviewCalendarItemResponse": {
+        "properties": {
+          "itemType": {
+            "type": "string",
+            "enum": [
+              "programme",
+              "control"
+            ],
+            "title": "Itemtype"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "ownerName": {
+            "type": "string",
+            "title": "Ownername"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
+          "overdue": {
+            "type": "boolean",
+            "title": "Overdue"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "itemType",
+          "id",
+          "title",
+          "ownerName",
+          "status",
+          "reviewCadenceDays",
+          "nextReviewDueAt",
+          "overdue"
+        ],
+        "title": "ComplianceReviewCalendarItemResponse"
+      },
+      "ComplianceReviewCalendarResponse": {
+        "properties": {
+          "programmeId": {
+            "type": "string",
+            "title": "Programmeid"
+          },
+          "programmeTitle": {
+            "type": "string",
+            "title": "Programmetitle"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Asof"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceReviewCalendarItemResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "programmeId",
+          "programmeTitle",
+          "asOf",
+          "items"
+        ],
+        "title": "ComplianceReviewCalendarResponse"
       },
       "ComplianceRiskCreateRequest": {
         "properties": {
