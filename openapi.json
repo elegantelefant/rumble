@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.219"
+    "version": "0.371.220"
   },
   "paths": {
     "/health": {
@@ -30593,7 +30593,7 @@
           "compliance"
         ],
         "summary": "Get Compliance Review Calendar",
-        "description": "List a compliance programme and its controls ordered by next review due.",
+        "description": "List a compliance programme, its risks, and its controls ordered by next review due.",
         "operationId": "get_compliance_review_calendar",
         "parameters": [
           {
@@ -42006,6 +42006,7 @@
             "type": "string",
             "enum": [
               "programme",
+              "risk",
               "control"
             ],
             "title": "Itemtype"
@@ -42151,6 +42152,26 @@
             "description": "Risk owner name or role.",
             "default": ""
           },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 1.0,
+            "title": "Reviewcadencedays",
+            "description": "Risk review cadence in days.",
+            "default": 90
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -42224,6 +42245,22 @@
             "type": "string",
             "title": "Ownername"
           },
+          "reviewCadenceDays": {
+            "type": "integer",
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -42260,6 +42297,8 @@
           "impact",
           "treatment",
           "ownerName",
+          "reviewCadenceDays",
+          "nextReviewDueAt",
           "status",
           "createdBy",
           "createdAt",
@@ -42354,6 +42393,31 @@
               }
             ],
             "title": "Ownername"
+          },
+          "reviewCadenceDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewcadencedays"
+          },
+          "nextReviewDueAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewdueat"
           },
           "status": {
             "anyOf": [
