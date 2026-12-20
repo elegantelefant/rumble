@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.220"
+    "version": "0.371.221"
   },
   "paths": {
     "/health": {
@@ -46399,12 +46399,6 @@
             "type": "string",
             "title": "Storagepath",
             "description": "Storage location the upload URL writes to; for reference only, as the upload is confirmed and later addressed by `fileId`."
-          },
-          "gcsPath": {
-            "type": "string",
-            "title": "Gcspath",
-            "description": "Storage location the upload URL writes to; for reference only, as the upload is confirmed and later addressed by `fileId`. Deprecated: use storagePath; removed on 2026-12-10.",
-            "deprecated": true
           }
         },
         "additionalProperties": false,
@@ -46412,8 +46406,7 @@
         "required": [
           "fileId",
           "uploadUrl",
-          "storagePath",
-          "gcsPath"
+          "storagePath"
         ],
         "title": "FilePresignResponse",
         "description": "Response with presigned upload URL."
@@ -48406,12 +48399,6 @@
             "type": "string",
             "title": "Storagepath",
             "description": "Storage location the upload URL writes to; for reference only, as the upload is confirmed and later addressed by `fileId`."
-          },
-          "gcsPath": {
-            "type": "string",
-            "title": "Gcspath",
-            "description": "Storage location the upload URL writes to; for reference only, as the upload is confirmed and later addressed by `fileId`. Deprecated: use storagePath; removed on 2026-12-10.",
-            "deprecated": true
           }
         },
         "additionalProperties": false,
@@ -48419,8 +48406,7 @@
         "required": [
           "fileId",
           "uploadUrl",
-          "storagePath",
-          "gcsPath"
+          "storagePath"
         ],
         "title": "IntakeFilePresignResponse"
       },
