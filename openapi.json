@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.221"
+    "version": "0.371.222"
   },
   "paths": {
     "/health": {
@@ -63170,6 +63170,19 @@
       },
       "UnifiedSearchResponse": {
         "properties": {
+          "hiddenRevokedRepealed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hiddenrevokedrepealed",
+            "description": "Matching revoked or repealed results hidden by the lifecycle filter. Present only on the first page when the count succeeds; omitted on cursor pages or when the filter is disabled."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/UnifiedSearchItem"
