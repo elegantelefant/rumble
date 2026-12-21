@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.222"
+    "version": "0.371.223"
   },
   "paths": {
     "/health": {
@@ -30586,6 +30586,359 @@
         "x-consumer": "fe"
       }
     },
+    "/api/v1/compliance/programmes/{programme_id}/actions": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Record Compliance Action",
+        "description": "Record an action with a named owner and due date on the insert-only chain.",
+        "operationId": "record_compliance_action",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceActionCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/actions/{action_sequence}/closure": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Close Compliance Action",
+        "description": "Close an action with one human-entered closure entry on the insert-only chain.",
+        "operationId": "close_compliance_action",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          },
+          {
+            "name": "action_sequence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Action Sequence"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceActionClosureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of this resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/decisions-not-to-act": {
+      "post": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Record Compliance Decision Not To Act",
+        "description": "Record a decision not to act, with its named authoriser and rationale, on the chain.",
+        "operationId": "record_compliance_decision_not_to_act",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceDecisionNotToActCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceEvidenceEntryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
+    "/api/v1/compliance/programmes/{programme_id}/open-items": {
+      "get": {
+        "tags": [
+          "compliance",
+          "compliance"
+        ],
+        "summary": "Get Compliance Open Items",
+        "description": "List open risks, draft controls, and unclosed actions, with decisions not to act apart.",
+        "operationId": "get_compliance_open_items",
+        "parameters": [
+          {
+            "name": "programme_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Programme Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceOpenItemsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
     "/api/v1/compliance/programmes/{programme_id}/review-calendar": {
       "get": {
         "tags": [
@@ -40966,6 +41319,79 @@
         ],
         "title": "CompareMyDraftResponse"
       },
+      "ComplianceActionClosureRequest": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "Human-entered note on how the action closed."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "summary"
+        ],
+        "title": "ComplianceActionClosureRequest"
+      },
+      "ComplianceActionCreateRequest": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "What is to be done."
+          },
+          "ownerName": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Ownername",
+            "description": "Person or role who owns the action."
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Duedate",
+            "description": "Date the action is due."
+          },
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid",
+            "description": "Optional linked risk ID."
+          },
+          "controlId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlid",
+            "description": "Optional linked control ID."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "summary",
+          "ownerName",
+          "dueDate"
+        ],
+        "title": "ComplianceActionCreateRequest"
+      },
       "ComplianceBreakGlassRequest": {
         "properties": {
           "reason": {
@@ -41339,6 +41765,135 @@
         "type": "object",
         "title": "ComplianceControlUpdateRequest"
       },
+      "ComplianceDecisionNotToActCreateRequest": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "What is not being done."
+          },
+          "authoriserName": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Authorisername",
+            "description": "Named person who authorised the decision."
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Rationale",
+            "description": "Why no action is taken."
+          },
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid",
+            "description": "Optional linked risk ID."
+          },
+          "controlId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlid",
+            "description": "Optional linked control ID."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "summary",
+          "authoriserName",
+          "rationale"
+        ],
+        "title": "ComplianceDecisionNotToActCreateRequest"
+      },
+      "ComplianceDecisionNotToActResponse": {
+        "properties": {
+          "sequenceNumber": {
+            "type": "integer",
+            "title": "Sequencenumber",
+            "description": "Decision's chain sequence number."
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "What is not being done."
+          },
+          "authoriserName": {
+            "type": "string",
+            "title": "Authorisername",
+            "description": "Named person who authorised the decision."
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale",
+            "description": "Why no action is taken."
+          },
+          "recordedBy": {
+            "type": "string",
+            "title": "Recordedby",
+            "description": "Signed-in person who recorded the decision."
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recordedat",
+            "description": "When the decision was recorded."
+          },
+          "riskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Riskid",
+            "description": "Linked risk ID."
+          },
+          "controlId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Controlid",
+            "description": "Linked control ID."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sequenceNumber",
+          "summary",
+          "authoriserName",
+          "rationale",
+          "recordedBy",
+          "recordedAt",
+          "riskId",
+          "controlId"
+        ],
+        "title": "ComplianceDecisionNotToActResponse"
+      },
       "ComplianceEvidenceCreateRequest": {
         "properties": {
           "entryType": {
@@ -41450,7 +42005,10 @@
               "training",
               "attestation",
               "referral",
-              "note"
+              "note",
+              "action",
+              "action_closed",
+              "decision_not_to_act"
             ],
             "title": "Entrytype"
           },
@@ -41511,6 +42069,115 @@
           "recordedAt"
         ],
         "title": "ComplianceEvidenceEntryResponse"
+      },
+      "ComplianceOpenItemResponse": {
+        "properties": {
+          "itemType": {
+            "type": "string",
+            "enum": [
+              "risk",
+              "control",
+              "action"
+            ],
+            "title": "Itemtype",
+            "description": "Kind of open item."
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Risk, control, or action entry ID."
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Risk or control title, or the action's summary."
+          },
+          "ownerName": {
+            "type": "string",
+            "title": "Ownername",
+            "description": "Named owner."
+          },
+          "sequenceNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sequencenumber",
+            "description": "Action's chain sequence number."
+          },
+          "dueDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duedate",
+            "description": "Action's due date."
+          },
+          "overdue": {
+            "type": "boolean",
+            "title": "Overdue",
+            "description": "Whether an action is past its due date."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "itemType",
+          "id",
+          "title",
+          "ownerName",
+          "sequenceNumber",
+          "dueDate",
+          "overdue"
+        ],
+        "title": "ComplianceOpenItemResponse"
+      },
+      "ComplianceOpenItemsResponse": {
+        "properties": {
+          "programmeId": {
+            "type": "string",
+            "title": "Programmeid"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Asof"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceOpenItemResponse"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Open risks, draft controls, and unclosed actions."
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceDecisionNotToActResponse"
+            },
+            "type": "array",
+            "title": "Decisions",
+            "description": "Decisions not to act, kept apart from unaddressed open items."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "programmeId",
+          "asOf",
+          "items",
+          "decisions"
+        ],
+        "title": "ComplianceOpenItemsResponse"
       },
       "ComplianceProgrammeAdoptRequest": {
         "properties": {
