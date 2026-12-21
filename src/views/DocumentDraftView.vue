@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+defineOptions({ name: "DocumentDraftView" });
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { createDraftJob, getJobResult, listJobs, waitForJob } from "../api/sidecar";
 import type { JobResponse } from "../api/models/jobResponse";
@@ -74,6 +75,7 @@ onMounted(async () => {
 });
 
 const selectedTemplate = ref("employment");
+const draftForm = ref<HTMLFormElement | null>(null);
 const formState = reactive<Record<string, string>>({});
 const errors = reactive<Record<string, string>>({});
 const isGenerating = ref(false);
@@ -120,7 +122,16 @@ const activeFields = computed(() => templateFields[selectedTemplate.value] ?? []
 const activeTemplate = computed(() => templates.value.find((t) => t.id === selectedTemplate.value));
 const activeTemplateName = computed(() => activeTemplate.value?.name ?? "Selected");
 
+function selectTemplate(id: string) {
+  if (id === selectedTemplate.value || isGenerating.value) return;
+  const dirty = Object.values(formState).some((value) => value.trim()) || !!draftResult.value;
+  if (dirty && !confirm("Switch templates and discard the current draft and entered details?")) return;
+  selectedTemplate.value = id;
+}
+
 watch(selectedTemplate, () => {
+  draftResult.value = "";
+  draftWarnings.value = [];
   Object.keys(formState).forEach((k) => delete formState[k]);
   Object.keys(errors).forEach((k) => delete errors[k]);
   formState.terms = "";
@@ -146,7 +157,12 @@ function validateForm() {
 }
 
 async function generateDraft() {
-  if (!validateForm()) return;
+  if (isGenerating.value) return;
+  if (!validateForm()) {
+    await nextTick();
+    draftForm.value?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus();
+    return;
+  }
   isGenerating.value = true;
   elapsedMs.value = 0;
   draftResult.value = "";
@@ -257,7 +273,8 @@ async function exportDraft() {
                 ? 'bg-[var(--primary-200)] border border-[var(--accent-500)]'
                 : 'border border-transparent hover:bg-[var(--primary-100)]',
             ]"
-            @click="selectedTemplate = template.id"
+            :disabled="isGenerating"
+            @click="selectTemplate(template.id)"
           >
             {{ template.name }}
           </button>
@@ -285,17 +302,19 @@ async function exportDraft() {
 
       <section class="card space-y-4">
         <h2 class="caption-uppercase">Template: {{ activeTemplateName }}</h2>
-        <form class="grid gap-4 md:grid-cols-2" @submit.prevent="generateDraft">
+        <form ref="draftForm" class="grid gap-4 md:grid-cols-2" @submit.prevent="generateDraft">
           <label v-for="field in activeFields" :key="field.key" class="space-y-1 text-sm">
             <span class="font-medium text-[var(--primary-700)]">{{ field.label }}</span>
             <input
               v-model="formState[field.key]"
               :type="field.type ?? 'text'"
+              :aria-invalid="!!errors[field.key]"
+              :aria-describedby="errors[field.key] ? `draft-error-${field.key}` : undefined"
               class="input"
               :placeholder="field.placeholder"
               @blur="validateField(field.key, field.label)"
             />
-            <p v-if="errors[field.key]" class="text-xs text-[var(--error)]">{{ errors[field.key] }}</p>
+            <p v-if="errors[field.key]" :id="`draft-error-${field.key}`" class="text-xs text-[var(--error)]">{{ errors[field.key] }}</p>
           </label>
         </form>
 

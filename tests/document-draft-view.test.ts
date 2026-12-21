@@ -2,6 +2,8 @@
 // ABOUTME: Covers field validation, form-level validation, error display, submission gating, and export.
 
 import { mount, flushPromises } from "@vue/test-utils"
+import { createMemoryHistory, createRouter } from "vue-router"
+import AppShell from "../src/layouts/AppShell.vue"
 import DocumentDraftView from "../src/views/DocumentDraftView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { invoke } from "@tauri-apps/api/core"
@@ -463,4 +465,65 @@ describe("DocumentDraftView templates folder", () => {
 
     expect(wrapper.get('[data-testid="draft-history-item"]').text()).toContain("Draft a Employment Agreement with the following details")
   })
+})
+
+it("confirms a dirty template switch and clears the old result only on acceptance", async () => {
+  vi.mocked(createDraftJob).mockResolvedValue({ job_id: "draft" } as never)
+  vi.mocked(waitForJob).mockResolvedValue({ status: "completed", result: { draft: "Matter A draft", warnings: [] } } as never)
+  const confirmSwitch = vi.fn().mockReturnValue(false)
+  vi.stubGlobal("confirm", confirmSwitch)
+  const wrapper = mountDraft()
+  try {
+    await fillAndGenerate(wrapper)
+    await wrapper.findAll("aside button")[1].trigger("click")
+    expect(confirmSwitch).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain("Matter A draft")
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="Company name"]').element.value).toBe("Acme Ltd")
+    confirmSwitch.mockReturnValue(true)
+    await wrapper.findAll("aside button")[1].trigger("click")
+    expect(wrapper.text()).not.toContain("Matter A draft")
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="Company or person"]').element.value).toBe("")
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("focuses the first invalid field and associates its error", async () => {
+  const wrapper = mount(DocumentDraftView, {
+    attachTo: document.body,
+    global: { provide: { [TOAST_KEY as symbol]: { addToast: mockAddToast } } },
+  })
+  try {
+    await wrapper.get("button.btn-primary").trigger("click")
+    await flushPromises()
+    const input = wrapper.get('input[placeholder="Company name"]')
+    expect(document.activeElement).toBe(input.element)
+    expect(input.attributes("aria-invalid")).toBe("true")
+    expect(wrapper.get(`#${input.attributes("aria-describedby")}`).text()).toBe("Employer name is required")
+  } finally { wrapper.unmount() }
+})
+
+it("keeps entered details and generated output across app navigation", async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: "/draft", component: DocumentDraftView },
+    { path: "/elsewhere", component: { template: "<p>Elsewhere</p>" } },
+  ] })
+  await router.push("/draft")
+  vi.mocked(createDraftJob).mockResolvedValue({ job_id: "draft" } as never)
+  vi.mocked(waitForJob).mockResolvedValue({ status: "completed", result: { draft: "Preserved draft", warnings: [] } } as never)
+  const wrapper = mount(AppShell, {
+    global: { plugins: [router], stubs: { SidebarNav: true, TopBar: true }, provide: { [TOAST_KEY as symbol]: { addToast: mockAddToast } } },
+  })
+  try {
+    await fillAndGenerate(wrapper)
+    await router.push("/elsewhere")
+    await flushPromises()
+    expect(wrapper.text()).not.toContain("Preserved draft")
+    await router.push("/draft")
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="Company name"]').element.value).toBe("Acme Ltd")
+    expect(wrapper.text()).toContain("Preserved draft")
+    expect(createDraftJob).toHaveBeenCalledOnce()
+  } finally { wrapper.unmount() }
 })

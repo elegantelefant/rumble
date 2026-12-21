@@ -8,6 +8,7 @@ use rand_core::RngCore;
 use reqwest::Client;
 use tauri::image::Image;
 use tauri::ipc::Channel;
+use tauri::menu::{Menu, MenuItem};
 use tauri::path::BaseDirectory;
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, State};
@@ -1245,6 +1246,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         _ => None,
     };
     let mode_env = sidecar_mode_env(&mode, byok_key)?;
+    let local_env = startup_local_config_env(settings_path(app).and_then(|path| read_settings(&path)));
 
     // Find a free port synchronously via tauri's async runtime
     let port = tauri::async_runtime::block_on(find_available_port())?;
@@ -1272,7 +1274,8 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         // do, so a closed/redirected stdin there can't be mistaken for the host
         // dying.
         .env("RUMBLE_SIDECAR_WATCH_STDIN", "1")
-        .envs(mode_env);
+        .envs(mode_env)
+        .envs(local_env);
 
     let (mut rx, child) = sidecar_cmd
         .spawn()
@@ -1692,6 +1695,21 @@ fn focus_main_window(app: &AppHandle) {
 
 // --- Tray icon ---
 
+// The same dispatcher serves the native menu and the headless action tests.
+fn dispatch_tray_action(
+    id: &str,
+    show: impl FnOnce(),
+    hide: impl FnOnce(),
+    quit: impl FnOnce(i32),
+) {
+    match id {
+        "show" => show(),
+        "hide" => hide(),
+        "quit" => quit(0),
+        _ => {}
+    }
+}
+
 fn resolve_tray_icon(app: &AppHandle) -> Option<Image<'static>> {
     Image::from_bytes(include_bytes!("../icons/icon.png"))
         .ok()
@@ -1929,9 +1947,61 @@ fn load_settings(app: AppHandle) -> Result<Option<Settings>, String> {
     read_settings(&settings_path(&app)?)
 }
 
+/// Translate persisted local settings into the sidecar's environment. With no
+/// saved values, leave its existing defaults (and launch environment) alone.
+fn local_config_env(settings: Option<&Settings>) -> Result<Vec<(&'static str, String)>, String> {
+    let Some(config) = settings.and_then(|s| s.get("localConfig")) else { return Ok(vec![]); };
+    if !config.is_object() || ["host", "port", "model"].iter()
+        .any(|key| config.get(key).is_some_and(|value| !value.is_string())) {
+        return Err("Local runtime configuration must contain text fields.".into());
+    }
+    let mut env = Vec::new();
+    let host = config.get("host").and_then(|v| v.as_str());
+    let port = config.get("port").and_then(|v| v.as_str());
+    if host.is_some() || port.is_some() {
+        let mut url = reqwest::Url::parse(host.unwrap_or("http://127.0.0.1"))
+            .map_err(|_| "Local runtime host must be a loopback HTTP URL.".to_string())?;
+        let loopback = match url.host_str() {
+            Some("localhost" | "[::1]") => true,
+            Some(host) => host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false),
+            None => false,
+        };
+        if !loopback || !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty() || url.password().is_some()
+            || url.query().is_some() || url.fragment().is_some() || url.path() != "/" {
+            return Err("Local runtime host must be a loopback HTTP URL without credentials or a path.".into());
+        }
+        let port = port.unwrap_or("11434").parse::<u16>()
+            .ok().filter(|port| *port > 0)
+            .ok_or("Local runtime port must be between 1 and 65535.")?;
+        url.set_port(Some(port)).map_err(|_| "Invalid local runtime port.")?;
+        env.push(("OLLAMA_BASE_URL", url.as_str().trim_end_matches('/').to_string()));
+    }
+    if let Some(model) = config.get("model").and_then(|v| v.as_str()) {
+        // An unchosen or cleared model leaves the sidecar's discovery/default intact.
+        if !model.trim().is_empty() {
+            env.push(("OLLAMA_DEFAULT_MODEL", model.trim().to_string()));
+        }
+    }
+    Ok(env)
+}
+
+// Old or hand-edited settings must not prevent the local service from starting.
+// Saving remains strict; retain the original file so Settings can show and fix it.
+fn startup_local_config_env(settings: Result<Option<Settings>, String>) -> Vec<(&'static str, String)> {
+    match settings.and_then(|settings| local_config_env(settings.as_ref())) {
+        Ok(env) => env,
+        Err(_) => {
+            log::warn!("Ignoring invalid saved local runtime configuration; using startup defaults. Open Settings to correct it.");
+            Vec::new()
+        }
+    }
+}
+
 /// Returns where a corrupt settings file was moved aside, if one was.
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: Settings) -> Result<Option<String>, String> {
+    local_config_env(Some(&settings))?;
     save_settings_to(&settings_path(&app)?, settings)
         .map(|aside| aside.map(|p| p.display().to_string()))
 }
@@ -2084,10 +2154,27 @@ pub fn run() {
 
             // Tray icon
             if let Some(icon) = resolve_tray_icon(&handle) {
+                let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+                let hide = MenuItem::with_id(app, "hide", "Hide", true, None::<&str>)?;
+                let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show, &hide, &quit])?;
                 let tray = TrayIconBuilder::new()
                     .icon(icon)
                     .icon_as_template(false)
                     .tooltip("rumble")
+                    .menu(&menu)
+                    .on_menu_event(|app, event| {
+                        dispatch_tray_action(
+                            event.id.as_ref(),
+                            || focus_main_window(app),
+                            || {
+                                if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                                    let _ = window.hide();
+                                }
+                            },
+                            |code| app.exit(code),
+                        );
+                    })
                     .build(app)?;
                 app.manage(tray);
             }
@@ -2144,6 +2231,91 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn w3b5_local_config_env_maps_overrides_and_leaves_model_discovery_available() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "localConfig": {"host": "http://localhost", "port": "11435", "model": " llama3.2 "}
+        })).unwrap();
+        let expected = vec![
+            ("OLLAMA_BASE_URL", "http://localhost:11435".to_string()),
+            ("OLLAMA_DEFAULT_MODEL", "llama3.2".to_string()),
+        ];
+        assert_eq!(local_config_env(Some(&settings)).unwrap(), expected);
+        assert_eq!(startup_local_config_env(Ok(Some(settings))), expected);
+        assert!(local_config_env(None).unwrap().is_empty());
+        for config in [serde_json::json!({}), serde_json::json!({"model": ""}), serde_json::json!({"model": "  "})] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({"localConfig": config})).unwrap();
+            assert!(local_config_env(Some(&settings)).unwrap().is_empty());
+        }
+        for (host, expected) in [
+            ("http://127.0.0.1", "http://127.0.0.1:11434"),
+            ("https://[::1]", "https://[::1]:11434"),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({"localConfig": {"host": host}})).unwrap();
+            assert_eq!(local_config_env(Some(&settings)).unwrap(), vec![("OLLAMA_BASE_URL", expected.to_string())]);
+        }
+    }
+
+    #[test]
+    fn w3b5_local_config_rejects_invalid_saves_but_allows_startup() {
+        for config in [
+            serde_json::json!({"host": "https://example.com"}),
+            serde_json::json!({"host": "not a URL"}),
+            serde_json::json!({"host": "ftp://localhost"}),
+            serde_json::json!({"host": "http://user:password@localhost"}),
+            serde_json::json!({"host": "http://localhost/path"}),
+            serde_json::json!({"host": "http://localhost?query=1"}),
+            serde_json::json!({"host": "http://localhost#fragment"}),
+            serde_json::json!({"port": "0"}),
+            serde_json::json!({"port": "65536"}),
+            serde_json::json!({"port": "invalid"}),
+            serde_json::json!({"port": 11434}),
+            serde_json::json!({"model": false}),
+            serde_json::json!([]),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({"localConfig": config})).unwrap();
+            assert!(local_config_env(Some(&settings)).is_err(), "accepted {config}");
+            assert!(startup_local_config_env(Ok(Some(settings))).is_empty(), "did not fall back for {config}");
+        }
+    }
+
+    #[test]
+    fn w3b5_invalid_persisted_config_keeps_file_and_startup_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(startup_local_config_env(read_settings(&path)).is_empty());
+        for content in [
+            r#"{"localConfig":{"host":"https://example.com","model":"llama3.2"}}"#,
+            "{broken JSON",
+        ] {
+            std::fs::write(&path, content).unwrap();
+            assert!(startup_local_config_env(read_settings(&path)).is_empty());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+        // A directory where settings should be is an I/O failure, not a startup blocker.
+        assert!(startup_local_config_env(read_settings(dir.path())).is_empty());
+    }
+
+    #[test]
+    fn w3b5_tray_dispatches_only_the_requested_action() {
+        use std::cell::RefCell;
+        for (id, expected) in [
+            ("show", vec![("show", 0)]),
+            ("hide", vec![("hide", 0)]),
+            ("quit", vec![("quit", 0)]),
+            ("unknown", vec![]),
+        ] {
+            let calls = RefCell::new(Vec::new());
+            dispatch_tray_action(
+                id,
+                || calls.borrow_mut().push(("show", 0)),
+                || calls.borrow_mut().push(("hide", 0)),
+                |code| calls.borrow_mut().push(("quit", code)),
+            );
+            assert_eq!(calls.into_inner(), expected, "tray action {id}");
+        }
+    }
 
     #[tokio::test]
     async fn logs_exclude_request_body_and_sidecar_secret() {

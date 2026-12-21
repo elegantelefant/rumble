@@ -116,6 +116,7 @@ describe("ResearchView", () => {
     const wrapper = mountResearch()
     const newThreadBtn = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
     await newThreadBtn.trigger("click")
+    await wrapper.get("textarea").setValue("First matter draft")
     await newThreadBtn.trigger("click")
     const threadButtons = wrapper.findAll("aside button")
     // Click the second thread
@@ -128,6 +129,7 @@ describe("ResearchView", () => {
     const wrapper = mountResearch()
     const newThreadBtn = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
     await newThreadBtn.trigger("click")
+    await wrapper.get("textarea").setValue("First matter draft")
     await newThreadBtn.trigger("click")
     const threadButtons = wrapper.findAll("aside li > button")
     await threadButtons[1].trigger("click")
@@ -138,6 +140,7 @@ describe("ResearchView", () => {
     const wrapper = mountResearch()
     const newThreadBtn = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
     await newThreadBtn.trigger("click")
+    await wrapper.get("textarea").setValue("First matter draft")
     await newThreadBtn.trigger("click")
     const threadButtons = wrapper.findAll("aside li > button")
     await threadButtons[1].trigger("click")
@@ -283,4 +286,32 @@ describe("ResearchView", () => {
     expect(logged).toHaveBeenCalledWith("Failed to load research findings for job job-bad:", "malformed result")
     logged.mockRestore()
   })
+})
+
+it("isolates unsent prompts and reuses an empty thread", async () => {
+  const wrapper = mountResearch()
+  await flushPromises()
+  const newThread = wrapper.findAll("button").find((b) => b.text() === "New Thread")!
+  await newThread.trigger("click")
+  await newThread.trigger("click")
+  expect(wrapper.findAll("aside li button")).toHaveLength(1)
+  await wrapper.get("textarea").setValue("Private matter A")
+  await newThread.trigger("click")
+  expect(wrapper.get("textarea").element.value).toBe("")
+  await wrapper.get("textarea").setValue("Private matter B")
+  await wrapper.findAll("aside li button")[1].trigger("click")
+  expect(wrapper.get("textarea").element.value).toBe("Private matter A")
+  await wrapper.findAll("aside li button")[0].trigger("click")
+  expect(wrapper.get("textarea").element.value).toBe("Private matter B")
+  wrapper.unmount()
+})
+
+it("replaces the running summary with the Tauri failure reason", async () => {
+  vi.mocked(createResearchJob).mockRejectedValueOnce("Ollama unavailable")
+  const wrapper = mountResearch()
+  await flushPromises()
+  await ask(wrapper, "A failed question")
+  expect(wrapper.get("aside li button").text()).toContain("Research failed: Ollama unavailable")
+  expect(wrapper.text()).not.toContain("Research underway")
+  wrapper.unmount()
 })

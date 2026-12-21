@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import ElefantMark from "../../components/ElefantMark.vue";
 import { FileText, Edit3, BookOpen, Globe, Settings, ArrowUp, ArrowDown } from "lucide-vue-next";
 import { currentUser } from "../../composables/user";
@@ -21,6 +21,39 @@ const emit = defineEmits<{
   (e: "close"): void;
   (e: "help"): void;
 }>();
+
+const desktopQuery = window.matchMedia("(min-width: 768px)");
+const isDesktop = ref(desktopQuery.matches);
+const drawer = ref<HTMLElement | null>(null);
+const hidden = computed(() => !isDesktop.value && !props.open);
+let returnFocus: HTMLElement | null = null;
+function resizeDrawer(event: MediaQueryListEvent) {
+  isDesktop.value = event.matches;
+}
+function closeOnEscape(event: KeyboardEvent) {
+  if (event.key === "Escape" && props.open && !isDesktop.value) {
+    event.preventDefault();
+    emit("close");
+  }
+}
+watch(() => props.open, async (open) => {
+  if (isDesktop.value) return;
+  if (open) {
+    returnFocus = document.activeElement as HTMLElement | null;
+    await nextTick();
+    drawer.value?.querySelector<HTMLButtonElement>("button")?.focus();
+  } else {
+    returnFocus?.focus();
+  }
+});
+onMounted(() => {
+  desktopQuery.addEventListener("change", resizeDrawer);
+  window.addEventListener("keydown", closeOnEscape);
+});
+onBeforeUnmount(() => {
+  desktopQuery.removeEventListener("change", resizeDrawer);
+  window.removeEventListener("keydown", closeOnEscape);
+});
 
 type ToolDefinition = {
   label: string;
@@ -67,6 +100,9 @@ function handleItemClick(path: string, disabled?: boolean) {
 
 <template>
   <aside
+    ref="drawer"
+    :inert="hidden"
+    :aria-hidden="hidden ? 'true' : undefined"
     aria-label="Main navigation"
     class="sidebar fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-[var(--sidebar-border)] bg-[var(--sidebar)] text-[var(--sidebar-foreground)] transition md:static md:translate-x-0"
     :class="[props.open ? 'translate-x-0' : '-translate-x-full md:translate-x-0']"

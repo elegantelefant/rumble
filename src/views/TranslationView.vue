@@ -22,6 +22,11 @@ type TranslationJob = {
 const targetLanguage = ref("es");
 const sourceText = ref("");
 const translatedText = ref("");
+let editorRevision = 0;
+watch([sourceText, targetLanguage], () => {
+  editorRevision++;
+  translatedText.value = "";
+}, { flush: "sync" });
 const IS_DEV_BUILD = import.meta.env.DEV;
 const showApiDocs = ref(false);
 const isTranslating = ref(false);
@@ -43,9 +48,11 @@ function updateEditorFromJob(job: TranslationJob | null) {
   translatedText.value = job.outputText;
 }
 
-watch(activeJob, (job) => {
-  updateEditorFromJob(job ?? null);
-}, { immediate: true });
+watch(activeJobId, () => {
+  editorRevision++;
+  translatedText.value = "";
+  updateEditorFromJob(activeJob.value);
+}, { flush: "sync" });
 
 function activateJob(job: TranslationJob) {
   if (sourceText.value.trim() && sourceText.value !== job.inputText) {
@@ -88,6 +95,7 @@ async function restoredTranslation(job: JobResponse): Promise<TranslationJob> {
 // Stored translations come from the sidecar's job store, rebuilt on every load so
 // deleted or expired ones disappear.
 async function loadHistory() {
+  const revision = editorRevision;
   try {
     const restored = await Promise.all((await listJobs("translate")).map(restoredTranslation));
     const live = jobs.value.filter((job) => !job.restored);
@@ -96,7 +104,7 @@ async function loadHistory() {
       ...restored,
       ...live.filter((job) => sampleJobIds.has(job.id)),
     ];
-    if (!jobs.value.some((job) => job.id === activeJobId.value)) activeJobId.value = jobs.value[0]?.id ?? null;
+    if (revision === editorRevision && !jobs.value.some((job) => job.id === activeJobId.value)) activeJobId.value = jobs.value[0]?.id ?? null;
   } catch (error) {
     // Kept as it was; the next load retries, as the model list does.
     console.error("Failed to load translation history from sidecar:", error);
@@ -115,18 +123,21 @@ onActivated(reloadHistory);
 
 async function runTranslation() {
   const input = sourceText.value.trim();
-  if (!input) return;
+  if (!input || isTranslating.value) return;
+  const revision = editorRevision;
+  const language = targetLanguage.value;
+  translatedText.value = "";
   isTranslating.value = true;
   try {
     const response = await translate({
       text: input,
-      target_lang: targetLanguage.value,
+      target_lang: language,
     });
     const output = response.translated_text;
 
     const newJob: TranslationJob = {
       id: generateId(),
-      targetLanguage: targetLanguage.value,
+      targetLanguage: language,
       inputText: input,
       outputText: output,
       status: "complete",
@@ -135,11 +146,13 @@ async function runTranslation() {
     };
 
     jobs.value.unshift(newJob);
-    activeJobId.value = newJob.id;
-    translatedText.value = output;
+    if (revision === editorRevision) {
+      activeJobId.value = newJob.id;
+      translatedText.value = output;
+    }
     toast.addToast("Translation complete.", "success");
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Translation failed. Check sidecar logs.";
+    const message = typeof error === "string" ? error : error instanceof Error ? error.message : "Translation failed. Check sidecar logs.";
     console.error("Translation error:", error);
     toast.addToast(message, "error");
   } finally {

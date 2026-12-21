@@ -853,3 +853,58 @@ describe("SettingsView key changes that the local service fails to follow", () =
     expect(mockAddToast).toHaveBeenCalledWith(REMOVED_BUT, "error")
   })
 })
+
+it("offers and persists local runtime settings in a packaged build", async () => {
+  vi.stubEnv("DEV", false)
+  const wrapper = mountSettings()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(wrapper.text()).toContain("apply when Rumble next starts")
+  await wrapper.get('input[placeholder="http://127.0.0.1"]').setValue("http://localhost")
+  await wrapper.get('input[placeholder="11434"]').setValue("11435")
+  await wrapper.get('input[placeholder="elefant-legal-blend"]').setValue("llama3.2")
+  await wrapper.get("form").trigger("submit")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(invoke).toHaveBeenCalledWith("save_settings", {
+    settings: expect.objectContaining({ localConfig: { host: "http://localhost", port: "11435", model: "llama3.2" } }),
+  })
+  wrapper.unmount()
+})
+
+it("wires persisted local config into sidecar startup and validates saves", async () => {
+  const { readFileSync } = await import("node:fs")
+  const host = readFileSync("src-tauri/src/lib.rs", "utf8")
+  expect(host).toContain('startup_local_config_env(settings_path(app).and_then(|path| read_settings(&path)))')
+  expect(host).toContain('.envs(local_env)')
+  expect(host).toContain('env.push(("OLLAMA_BASE_URL",')
+  expect(host).toContain('env.push(("OLLAMA_DEFAULT_MODEL",')
+  expect(host).toContain('local_config_env(Some(&settings))?;')
+})
+
+it("leaves an unchosen model blank and lets a saved model be cleared", async () => {
+  const wrapper = mountSettings()
+  await vi.advanceTimersByTimeAsync(0)
+  const model = wrapper.get('input[placeholder="elefant-legal-blend"]')
+  expect((model.element as HTMLInputElement).value).toBe("")
+  expect(wrapper.text()).toContain("Model (optional)")
+  await wrapper.get("form").trigger("submit")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(invoke).toHaveBeenLastCalledWith("save_settings", {
+    settings: expect.objectContaining({ localConfig: expect.objectContaining({ model: "" }) }),
+  })
+  wrapper.unmount()
+
+  vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+    if (cmd === "load_settings") return { localConfig: { model: "llama3.2" } }
+  })
+  const restored = mountSettings()
+  await vi.advanceTimersByTimeAsync(0)
+  const savedModel = restored.get('input[placeholder="elefant-legal-blend"]')
+  expect((savedModel.element as HTMLInputElement).value).toBe("llama3.2")
+  await savedModel.setValue("")
+  await restored.get("form").trigger("submit")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(invoke).toHaveBeenLastCalledWith("save_settings", {
+    settings: expect.objectContaining({ localConfig: expect.objectContaining({ model: "" }) }),
+  })
+  restored.unmount()
+})

@@ -122,10 +122,14 @@ describe("abandoned jobs", () => {
 
     it(`${kind} attempts cancellation when polling fails and preserves the error`, async () => {
       const pollError = new Error("Polling unavailable")
-      vi.mocked(invoke).mockRejectedValueOnce(pollError)
-        .mockRejectedValueOnce(new Error("Cancellation unavailable"))
-      await expect(wait()).rejects.toBe(pollError)
-      expect(invoke).toHaveBeenCalledTimes(2)
+      vi.mocked(invoke).mockImplementation(async (_command, args) => {
+        if ((args as { path: string }).path.endsWith("/cancel")) throw new Error("Cancellation unavailable")
+        throw pollError
+      })
+      const assertion = expect(wait()).rejects.toBe(pollError)
+      await vi.runAllTimersAsync()
+      await assertion
+      expect(invoke).toHaveBeenCalledTimes(kind === "research" ? 2 : 4)
       expect(invoke).toHaveBeenLastCalledWith("api_call", expect.objectContaining({
         path: "/jobs/abandoned-job/cancel", method: "POST",
       }))
@@ -182,7 +186,7 @@ describe("job progress in views", () => {
             await vi.runAllTimersAsync()
           } else {
             status = outcome
-            await vi.advanceTimersByTimeAsync(1500)
+            await vi.advanceTimersByTimeAsync(outcome === "rejected" ? 4500 : 1500)
           }
           await flushPromises()
           expect(wrapper.find('[role="status"]').exists()).toBe(false)
@@ -199,4 +203,30 @@ describe("job progress in views", () => {
       })
     }
   }
+})
+
+it("retries transient Tauri poll failures without cancelling the job", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce("IPC unavailable")
+    .mockResolvedValueOnce({ status: "running" })
+    .mockRejectedValueOnce("IPC unavailable again")
+    .mockRejectedValueOnce("IPC still unavailable")
+    .mockResolvedValueOnce({ status: "completed", result: { draft: "Recovered" } })
+  const outcome = waitForJob("draft", "recovering-job").then(
+    (result) => ({ result }), (error) => ({ error }),
+  )
+  await vi.runAllTimersAsync()
+  expect(await outcome).toMatchObject({ result: { status: "completed" } })
+  expect(invoke).toHaveBeenCalledTimes(5)
+  expect(vi.mocked(invoke).mock.calls.every(([, args]) => (args as { path: string }).path.endsWith("/result"))).toBe(true)
+})
+
+it("normalizes persistent Tauri poll errors after bounded retries", async () => {
+  vi.mocked(invoke).mockRejectedValue("Local service unavailable")
+  const failure = waitForJob("review", "offline-job").catch((error) => error)
+  await vi.runAllTimersAsync()
+  const error = await failure
+  expect(error).toBeInstanceOf(Error)
+  expect(error.message).toBe("Local service unavailable")
+  expect(invoke).toHaveBeenCalledTimes(4)
+  expect(invoke).toHaveBeenLastCalledWith("api_call", expect.objectContaining({ path: "/jobs/offline-job/cancel" }))
 })

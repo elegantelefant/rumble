@@ -221,3 +221,42 @@ describe("SetupView", () => {
     expect([wrapper.text().includes("Rumble's local service didn't start"), wrapper.text().includes("ipc unavailable")]).toEqual([true, true])
   })
 })
+
+for (const failure of ["response", "rejection"] as const) {
+  it(`shows a model ${failure} error with logs and a working retry`, async () => {
+    const { invoke } = await import("@tauri-apps/api/core")
+    vi.mocked(ready).mockResolvedValue({ status: "ready", mode: "ollama" })
+    if (failure === "response") vi.mocked(listModels).mockResolvedValueOnce({ models: [], error: "Model discovery unavailable" })
+    else vi.mocked(listModels).mockRejectedValueOnce("Model discovery unavailable")
+    const wrapper = mountSetup()
+    await flushPromises()
+    expect(wrapper.text()).toContain("Could not load models")
+    expect(wrapper.get('[role="alert"]').text()).toBe("Model discovery unavailable")
+    expect(wrapper.text()).not.toContain("Pull a model")
+    const logs = wrapper.findAll("button").find((b) => b.text() === "Open logs folder")!
+    vi.mocked(invoke).mockRejectedValueOnce("Permission denied")
+    await logs.trigger("click")
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith("open_logs_folder")
+    expect(wrapper.text()).toContain("Could not open logs folder: Permission denied")
+    expect(logs.attributes("disabled")).toBeUndefined()
+    vi.mocked(listModels).mockResolvedValue({ models: [{ id: "llama", name: "Llama", provider: "ollama", default: true }] })
+    await wrapper.findAll("button").find((b) => b.text() === "Retry")!.trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("You're all set")
+    expect(wrapper.text()).not.toContain("Model discovery unavailable")
+    wrapper.unmount()
+  })
+}
+
+it("offers logs and status retry when the service failed", async () => {
+  vi.mocked(sidecarStatus).mockResolvedValueOnce({ state: "failed", error: "Service stopped" })
+  const wrapper = mountSetup()
+  await flushPromises()
+  expect(wrapper.text()).toContain("Service stopped")
+  expect(wrapper.findAll("button").some((b) => b.text() === "Open logs folder")).toBe(true)
+  await wrapper.findAll("button").find((b) => b.text() === "Retry")!.trigger("click")
+  await flushPromises()
+  expect(sidecarStatus).toHaveBeenCalledTimes(2)
+  wrapper.unmount()
+})
