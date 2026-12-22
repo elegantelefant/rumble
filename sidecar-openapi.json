@@ -20074,6 +20074,77 @@
         ],
         "title": "ModelInfo"
       },
+      "ModelAdvisoryKind": {
+        "enum": [
+          "none",
+          "outdated_or_small",
+          "embedding_only"
+        ],
+        "type": "string",
+        "title": "ModelAdvisoryKind"
+      },
+      "ModelAdvisory": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ModelAdvisoryKind"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "pull_command": {
+            "type": "string",
+            "title": "Pull Command"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "message",
+          "pull_command"
+        ],
+        "title": "ModelAdvisory"
+      },
+      "RecommendedModelInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes"
+          },
+          "default": {
+            "type": "boolean",
+            "title": "Default",
+            "default": false
+          },
+          "pull_command": {
+            "type": "string",
+            "title": "Pull Command"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "tier",
+          "notes",
+          "pull_command"
+        ],
+        "title": "RecommendedModelInfo"
+      },
       "ModelListResponse": {
         "properties": {
           "models": {
@@ -20094,6 +20165,33 @@
             ],
             "title": "Error",
             "description": "Why no models can be listed, e.g. Ollama unreachable, a refused OLLAMA_BASE_URL or default model, or no local model pulled"
+          },
+          "recommended": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RecommendedModelInfo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended",
+            "description": "Versioned manifest of recommended local Ollama models for this Rumble release"
+          },
+          "advisory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelAdvisory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advisory",
+            "description": "Non-blocking guidance when installed local Ollama models are embedding-only, small, or outdated"
           }
         },
         "additionalProperties": false,
