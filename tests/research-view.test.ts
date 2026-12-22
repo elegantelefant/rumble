@@ -148,7 +148,7 @@ describe("ResearchView", () => {
     const wrapper = mountResearch()
     const select = wrapper.find("select")
     expect(select.exists()).toBe(true)
-    expect(wrapper.text()).toContain("Elefant Legal Blend")
+    expect(wrapper.text()).toContain("Ollama · llama3.2")
   })
 
   it("does not submit empty prompt", async () => {

@@ -15,16 +15,18 @@ outbound traffic blocked. [Proving it](#proving-it) says how to check that on yo
 ## Modes, as the code has them
 
 The host has three modes — `ollama` (shown as *local*), `byok`, `premium` — and starts in `ollama` on
-every launch. Settings → Providers switches it through `set_backend_mode`; the UI offers BYOK only
-in dev builds and shows Premium as unavailable, so a packaged build stays in `ollama` mode unless
-something else calls `set_backend_mode` (the host itself accepts all three). The
+every launch. Settings → Providers switches it through `set_backend_mode`; BYOK is selectable only
+in dev builds, enforced both in the UI (`BYOK_SELECTABLE` in `SettingsView.vue`) and in the Rust
+host (`BYOK_SELECTABLE = cfg!(debug_assertions)` in `selectable_mode`, which refuses `"byok"` in
+packaged release builds). Premium is shown as unavailable in the UI, and every `premium` route
+currently fails locally without egress. The
 sidecar takes its mode only from its spawn environment (`RUMBLE_BACKEND_MODE`, failing closed to
 `ollama`, PR [#66]), and a mode switch respawns it. The host sets `BYOK_API_KEY` to the keychain's
 `byok_openai` key in `byok` mode only; in every other mode it sets it empty, overwriting any key
 inherited from the environment rumble was launched in ([#35]). Saving that key in `byok` respawns
 the sidecar with it; deleting it drops the host to `ollama` and respawns. The webview has no shell
 permission, so it cannot start a sidecar of its own with a different environment.
-<!-- src-tauri/src/lib.rs:495-635,675-714; src-tauri/capabilities/default.json; src-tauri/sidecar/services/mode.py:28-40; src-tauri/sidecar/services/llm.py:77-91; src/views/SettingsView.vue -->
+<!-- src-tauri/src/lib.rs:1099-1166; src-tauri/capabilities/default.json; src-tauri/sidecar/services/mode.py:28-40; src-tauri/sidecar/services/llm.py:77-91; src/views/SettingsView.vue -->
 
 ## Egress initiators
 
@@ -32,9 +34,9 @@ permission, so it cannot start a sidecar of its own with a different environment
 |---|---|---|---|---|
 | **Host router** (`resolve_url`)<!-- src-tauri/src/lib.rs:28-29,58-159,298-327 --> | None. `ollama`/`byok`: every path goes to the sidecar on `127.0.0.1`, except the cloud contract (`/api/v1`, `/api/v1/…`, judged after percent-decoding, case-folding and dropping empty segments), which fails with "This feature needs Elefant cloud, coming later with the Business and Enterprise plans." `premium`: every path fails the same way until premium routing is built against the [payload contract] | A webview `api_call` | Loopback only: `resolve_url` never returns a non-loopback URL. The keychain `auth_token` is read and attached as a Bearer header only for a non-sidecar URL, of which there are none today ([#72], fixed) | Nothing — enforced in code. **Pending**: premium routing, gated on the [payload contract] |
 | **Sidecar → Ollama**<!-- src-tauri/sidecar/services/llm.py:77-91; src-tauri/sidecar/routes/health.py:21-38,41-68; src-tauri/src/lib.rs:618-635 --> | `ollama`, the packaged default (and `premium`, whose sidecar runs as `ollama`) | `/ready`, `/models`, model resolution (`GET /api/tags`); chat, draft, review, research, clarify, translate (chat completions) — `/health` itself does not touch Ollama | `OLLAMA_BASE_URL`, default `http://localhost:11434` — loopback · prompts including document text. Non-loopback `OLLAMA_BASE_URL` is refused and cloud/remote models are rejected per request ([#53], fixed by PR [#66]) | Nothing — enforced in code; `/ready` reports the refusal reason |
-| **Sidecar → BYOK provider**<!-- src-tauri/sidecar/services/llm.py:77-84; src-tauri/src/lib.rs:495-566,618-635,675-683 --> | `byok` only — the sidecar branches on `RUMBLE_BACKEND_MODE`, never on whether a key is present (PR [#66]) | The same LLM routes as above | OpenAI's API, pinned by explicit base_url ([#74], fixed by PR [#66]) · prompts including document text, and the key. The OpenAI key saved in Settings reaches the sidecar only in `byok` mode ([#35]) | Stay in local mode. Settings offers BYOK only in dev builds (`BYOK_SELECTABLE` in `src/views/SettingsView.vue`) — a UI gate only: the host accepts `byok` from `set_backend_mode` in every build |
+| **Sidecar → BYOK provider**<!-- src-tauri/sidecar/services/llm.py:77-84; src-tauri/src/lib.rs:1099-1166 --> | `byok` only — the sidecar branches on `RUMBLE_BACKEND_MODE`, never on whether a key is present (PR [#66]) | The same LLM routes as above | OpenAI's API, pinned by explicit base_url ([#74], fixed by PR [#66]) · prompts including document text, and the key. The OpenAI key saved in Settings reaches the sidecar only in `byok` mode ([#35]) | Stay in local mode. BYOK is available only in dev builds — enforced both in the UI (`BYOK_SELECTABLE` in `src/views/SettingsView.vue`) and in the Rust host (`BYOK_SELECTABLE = cfg!(debug_assertions)` in `src-tauri/src/lib.rs`), which rejects `set_backend_mode("byok")` in packaged release builds |
 | **Webview** (CSP)<!-- src-tauri/tauri.conf.json:21; src/api/sidecar.ts:61-90 --> | All modes — the CSP is static | Page `fetch`. None today: chat streaming goes through the host's `stream_message` command over an IPC channel ([#55]), and nothing in `src/` fetches | `connect-src 'self' ipc: http://ipc.localhost` — allows only self and IPC in every mode; no HTTPS origins are allowed | Edit `csp` in `tauri.conf.json` |
-| **`tauri-plugin-opener`**<!-- src/components/HelpDialog.vue; src/views/SettingsView.vue; src-tauri/src/lib.rs:932; src-tauri/capabilities/default.json:8 --> | All | User clicks the support contact or Report a problem link in Help, or See plans beside Premium in Settings; every open is user-initiated through the opener plugin | `mailto:ping@elefant.legal`, `https://github.com/elegantelefant/rumble/issues/new` or `https://elefant.legal/pricing`, handed to the system mail client or browser; that application, not rumble, makes the request | Remove the plugin and its capability |
+| **`tauri-plugin-opener`**<!-- src/components/HelpDialog.vue; src/views/ResearchView.vue; src/views/SettingsView.vue; src-tauri/src/lib.rs; src-tauri/capabilities/default.json:8 --> | All | User clicks the support contact or Report a problem link in Help, the Elefant link in Research, or See plans beside Premium in Settings; every open is user-initiated through the opener plugin | `mailto:ping@elefant.legal`, `https://github.com/elegantelefant/rumble/issues/new`, `https://elefant.legal` or `https://elefant.legal/pricing`, handed to the system mail client or browser; that application, not rumble, makes the request | Remove the plugin and its capability |
 | **Ollama install**<!-- outside rumble; instructed at src/views/SetupView.vue:103 --> | Setup | The user installs Ollama | ollama.com · the installer download | Install once, then block ([Offline model install](#offline-model-install)) |
 | **`ollama pull`**<!-- outside rumble; instructed at src/views/SetupView.vue:158 --> | Setup | The user pulls a model | registry.ollama.ai (and its download CDN) · model name out, weights in | [Offline model install](#offline-model-install) |
 | **Ollama's updater**<!-- outside rumble --> | Any — Ollama runs independently of rumble | The Ollama desktop app checks ollama.com for updates | ollama.com · version check and download | Ollama's, not rumble's: block at the firewall, or run a package-managed `ollama serve` without the desktop app |
@@ -49,7 +51,6 @@ outside rumble and outside this table; a whole-machine block covers them too.
 
 - Host → sidecar on `127.0.0.1:{random port}`, with the shared secret and never the premium Bearer token ([#72], fixed).<!-- src-tauri/src/lib.rs:58-65,98-104,298-327 -->
 - Sidecar binds `127.0.0.1` only.<!-- src-tauri/sidecar/main.py:61-67 -->
-- Settings' sync "Test connection" is a mock and makes no request.<!-- src/views/SettingsView.vue:264-283; src/modules/backend/backendClient.ts:114-120 -->
 
 ## Local diagnostic storage
 

@@ -14,7 +14,7 @@ export type ModelOption = {
 // Used until /models responds, and as a fallback if the sidecar is unreachable
 // in ollama mode only — offering a local model in byok or premium would be false.
 const FALLBACK_MODELS: ModelOption[] = [
-  { id: "elefant-local", label: "Ollama · Elefant Legal Blend", provider: "Local", available: true },
+  { id: "llama3.2", label: "Ollama · llama3.2", provider: "Local", available: true },
 ];
 
 const models = ref<ModelOption[]>([...FALLBACK_MODELS]);

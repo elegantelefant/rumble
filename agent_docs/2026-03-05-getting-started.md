@@ -148,22 +148,22 @@ Upload a PDF, DOCX, or TXT file by dragging it into the app or clicking **Browse
 Ask a legal research question and Rumble will produce a structured analysis with citations. Each research session is saved as a thread you can return to later.
 
 ### Document Draft
-Choose a template (Employment Agreement, NDA, or Service Contract), fill in the details, and generate a first draft. You can export to Word or PDF.
+Choose a template (Employment Agreement, NDA, or Service Contract), fill in the details, and generate a first draft. You can export it as a Word document (`.docx`).
 
 ### Translation
 Paste text in one language and translate it to another. Rumble supports English, French, German, Spanish, and Chinese. These are draft-quality translations — always have them reviewed by a certified translator before filing.
 
 ### Settings
-Configure AI providers, manage templates, and adjust how the app looks and feels. By default, everything runs through Ollama on your computer.
+Review provider settings, choose your local templates folder, inspect workspace storage and diagnostic logs, or delete local data. Packaged builds run locally through Ollama on your computer.
 
 ---
 
 ## Tips
 
-- **Everything is private.** Your documents and conversations stay on your machine. Nothing is sent to the cloud unless you explicitly configure a hosted AI provider in Settings.
+- **Everything is private.** Your documents and conversations stay on your machine — packaged builds run locally through Ollama with no cloud AI provider enabled.
 - **Keyboard shortcuts:** Use Cmd+K (macOS) or Ctrl+K (Windows/Linux) to open the shortcut palette for quick navigation.
 - **First response is slow?** That's normal — Ollama loads the model into memory on first use (~30 seconds). After that, responses take a few seconds.
-- **Want faster or better responses?** In Settings, add an OpenAI or Anthropic API key under "Providers & API keys". Hosted models are faster but send data to their servers.
+- **Want faster or better responses?** Try a different local Ollama model (for example, a smaller model for speed or a larger one if you have 16 GB+ of RAM) and select it in Rumble.
 
 ---
 
