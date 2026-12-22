@@ -116,8 +116,9 @@ struct AppState {
     /// Why no sidecar is serving, once that is known: it refused to start or it exited.
     /// Cleared when a sidecar is spawned. Without it and without a port, one is starting.
     sidecar_failure: Mutex<Option<String>>,
-    /// Host-pinned path of the last `.docx` written by `export_draft_docx` in this session.
-    /// `open_exported_docx` reads only this path, so the webview can never open arbitrary files.
+    /// Host-pinned path of the last `.docx` written by `export_draft_docx` or
+    /// `export_review_docx` in this session. `open_exported_docx` reads only this
+    /// path, so the webview can never open arbitrary files.
     last_exported_docx: Mutex<Option<PathBuf>>,
     secret: String,
 }
@@ -2083,10 +2084,281 @@ async fn export_draft_docx(
     Ok(true)
 }
 
+const EXPORT_JOB_ID_HEADER: &str = "X-Rumble-Job-Id";
+const EXPORT_AUTHOR_HEADER: &str = "X-Rumble-Author";
+const EXPORT_FINDINGS_HEADER: &str = "X-Rumble-Findings";
+const COMMENTS_ADDED_HEADER: &str = "X-Rumble-Comments-Added";
+const COMMENTS_ANCHORED_HEADER: &str = "X-Rumble-Comments-Anchored";
+const COMMENTS_FALLBACK_HEADER: &str = "X-Rumble-Comments-Fallback";
+const REVIEW_EXPORT_TIMEOUT_SECS: u64 = 120;
+const REVIEW_EXPORT_TIMEOUT_MESSAGE: &str =
+    "Exporting margin comments took too long. Try again with a smaller document.";
+const DOCX_MIME_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SidecarReviewDocxExport {
+    bytes: Vec<u8>,
+    comments_added: u32,
+    anchored_count: u32,
+    fallback_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewDocxExportResult {
+    saved: bool,
+    comments_added: u32,
+    anchored_count: u32,
+    fallback_count: u32,
+}
+
+fn suggested_reviewed_docx_filename(raw_filename: &str) -> String {
+    let basename = raw_filename
+        .trim()
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("");
+    let stem = docx_export::sanitize_filename_stem(basename)
+        .unwrap_or_else(|| "document".to_string());
+    format!("{stem}-reviewed.docx")
+}
+
+/// Validates a review job identifier before interpolating it into a sidecar URL path segment.
+fn is_valid_job_id(job_id: &str) -> bool {
+    !job_id.is_empty()
+        && job_id.len() <= 128
+        && job_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn decode_optional_header(
+    request: &tauri::ipc::Request<'_>,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let Some(raw) = request.headers().get(name) else {
+        return Ok(None);
+    };
+    let raw_str = raw
+        .to_str()
+        .map_err(|_| format!("invalid header encoding for {name}"))?;
+    let decoded = percent_decode_str(raw_str)
+        .decode_utf8()
+        .map(|s| s.into_owned())
+        .map_err(|_| format!("invalid header UTF-8 for {name}"))?;
+    if decoded.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(decoded))
+    }
+}
+
+fn parse_u32_header(headers: &reqwest::header::HeaderMap, name: &str) -> u32 {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+/// Posts a `.docx` copy to the sidecar's review margin-comment export endpoint
+/// (`POST /review/{job_id}/export-docx` or `POST /review/export-docx`) as multipart
+/// form data, returning the annotated `.docx` bytes and `X-Rumble-Comments-*` counts.
+async fn post_review_export_docx_multipart(
+    http: &Client,
+    sidecar_url: &str,
+    secret: &str,
+    job_id: Option<&str>,
+    filename: &str,
+    data: Vec<u8>,
+    findings_json: Option<&str>,
+    author: Option<&str>,
+    timeout: Duration,
+) -> Result<SidecarReviewDocxExport, String> {
+    if data.is_empty() {
+        return Err("The uploaded Word document is empty.".to_string());
+    }
+    if data.len() > MAX_UPLOAD_BYTES {
+        return Err(format!(
+            "This file is larger than the {MAX_UPLOAD_MB} MB upload limit."
+        ));
+    }
+
+    let endpoint = match job_id {
+        Some(id) => {
+            if !is_valid_job_id(id) {
+                return Err("invalid review job id".to_string());
+            }
+            format!("{sidecar_url}/review/{id}/export-docx")
+        }
+        None => {
+            if findings_json.is_none() {
+                return Err("missing review job id or findings".to_string());
+            }
+            format!("{sidecar_url}/review/export-docx")
+        }
+    };
+
+    let part = reqwest::multipart::Part::bytes(data)
+        .file_name(filename.to_string())
+        .mime_str(DOCX_MIME_TYPE)
+        .map_err(|_| "Word export failed".to_string())?;
+    let mut form = reqwest::multipart::Form::new().part("file", part);
+    if let Some(findings) = findings_json {
+        form = form.text("findings", findings.to_string());
+    }
+    if let Some(author_name) = author.map(str::trim).filter(|s| !s.is_empty()) {
+        form = form.text("author", author_name.to_string());
+    }
+
+    let response = http
+        .post(&endpoint)
+        .header(SECRET_HEADER, secret)
+        .multipart(form)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                REVIEW_EXPORT_TIMEOUT_MESSAGE.to_string()
+            } else {
+                "could not reach the sidecar".to_string()
+            }
+        })?;
+
+    let status = response.status();
+    if status.is_success() {
+        let headers = response.headers().clone();
+        let comments_added = parse_u32_header(&headers, COMMENTS_ADDED_HEADER);
+        let anchored_count = parse_u32_header(&headers, COMMENTS_ANCHORED_HEADER);
+        let fallback_count = parse_u32_header(&headers, COMMENTS_FALLBACK_HEADER);
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| "Word export failed".to_string())?
+            .to_vec();
+        if bytes.is_empty() {
+            return Err("Word export failed".to_string());
+        }
+        return Ok(SidecarReviewDocxExport {
+            bytes,
+            comments_added,
+            anchored_count,
+            fallback_count,
+        });
+    }
+
+    if matches!(status.as_u16(), 404 | 409 | 413 | 422) {
+        let value: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|_| "Word export failed".to_string())?;
+        let detail = value
+            .get("detail")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Word export failed");
+        return Err(detail.to_string());
+    }
+
+    Err("Word export failed".to_string())
+}
+
 #[tauri::command]
-/// Opens only the last `.docx` file written by `export_draft_docx` in this
-/// session via the system default handler. Takes no path from the webview, so
-/// arbitrary paths can never be opened.
+/// Calls the local sidecar to annotate a copy of the reviewed `.docx` with native
+/// Word OOXML margin comments, saves it atomically via the native Save dialog with a
+/// suggested `<stem>-reviewed.docx` name, and pins the written path in host state so
+/// `open_exported_docx` can open it safely without accepting paths from the webview.
+async fn export_review_docx(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<ReviewDocxExportResult, String> {
+    let raw_filename = request
+        .headers()
+        .get(EXTRACT_FILENAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "missing filename header".to_string())?;
+    let filename = decode_filename(raw_filename)?;
+    let job_id = decode_optional_header(&request, EXPORT_JOB_ID_HEADER)?;
+    let findings = decode_optional_header(&request, EXPORT_FINDINGS_HEADER)?;
+    let author = decode_optional_header(&request, EXPORT_AUTHOR_HEADER)?;
+
+    if let Some(ref id) = job_id {
+        if !is_valid_job_id(id) {
+            return Err("invalid review job id".to_string());
+        }
+    } else if findings.is_none() {
+        return Err("missing review job id or findings".to_string());
+    }
+
+    let data = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        _ => return Err("expected a raw file body".to_string()),
+    };
+    if data.is_empty() {
+        return Err("The uploaded Word document is empty.".to_string());
+    }
+    if data.len() > MAX_UPLOAD_BYTES {
+        return Err(format!(
+            "This file is larger than the {MAX_UPLOAD_MB} MB upload limit."
+        ));
+    }
+
+    let sidecar_url = state.sidecar_url("")?;
+
+    let default_name = suggested_reviewed_docx_filename(&filename);
+    let path = app
+        .dialog()
+        .file()
+        .add_filter("Word Document", &["docx"])
+        .set_file_name(&default_name)
+        .blocking_save_file();
+
+    let Some(path) = path else {
+        return Ok(ReviewDocxExportResult {
+            saved: false,
+            comments_added: 0,
+            anchored_count: 0,
+            fallback_count: 0,
+        });
+    };
+
+    let path = path
+        .into_path()
+        .map_err(|e| format!("invalid save path: {}", e))?;
+
+    let exported = post_review_export_docx_multipart(
+        &state.http,
+        &sidecar_url,
+        &state.secret,
+        job_id.as_deref(),
+        &filename,
+        data,
+        findings.as_deref(),
+        author.as_deref(),
+        Duration::from_secs(REVIEW_EXPORT_TIMEOUT_SECS),
+    )
+    .await?;
+
+    write_atomically(&path, |mut file| {
+        std::io::Write::write_all(&mut file, &exported.bytes)
+            .map_err(|e| format!("failed to write docx: {}", e))
+    })?;
+
+    record_exported_docx(&state, path);
+    Ok(ReviewDocxExportResult {
+        saved: true,
+        comments_added: exported.comments_added,
+        anchored_count: exported.anchored_count,
+        fallback_count: exported.fallback_count,
+    })
+}
+
+#[tauri::command]
+/// Opens only the last `.docx` file written by `export_draft_docx` or
+/// `export_review_docx` in this session via the system default handler. Takes
+/// no path from the webview, so arbitrary paths can never be opened.
 fn open_exported_docx(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let path = resolve_exported_docx_for_open(&state)?;
     app.opener()
@@ -2576,6 +2848,7 @@ pub fn run() {
             restart_sidecar,
             // Document export
             export_draft_docx,
+            export_review_docx,
             open_exported_docx,
             // Settings
             pick_templates_folder,
@@ -3425,7 +3698,316 @@ mod tests {
         let start = source.find(concat!("generate_handler", "![")).unwrap();
         let handlers = &source[start..start + source[start..].find("])").unwrap()];
         assert!(handlers.contains("open_exported_docx"));
+        assert!(handlers.contains("export_review_docx"));
         assert!(source.contains("fn open_exported_docx(app: AppHandle, state: State<'_, AppState>)"));
+    }
+
+    // --- export_review_docx filename, job id, and multipart proxy ---
+
+    #[test]
+    fn suggested_reviewed_docx_filename_sanitizes_and_appends_reviewed_suffix() {
+        assert_eq!(
+            suggested_reviewed_docx_filename("Master Services Agreement.docx"),
+            "Master Services Agreement-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename("Contract.DOCX"),
+            "Contract-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename("../../etc/passwd.docx"),
+            "passwd-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename(r"..\..\Windows\System32\contract.docx"),
+            "contract-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename("bad\"\r\nX-Injected: 1/draft.docx"),
+            "draft-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename("....docx"),
+            "document-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename("CON.docx"),
+            "document-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename("合同.docx"),
+            "合同-reviewed.docx"
+        );
+        assert_eq!(
+            suggested_reviewed_docx_filename(""),
+            "document-reviewed.docx"
+        );
+    }
+
+    #[test]
+    fn is_valid_job_id_accepts_safe_ids_and_rejects_path_traversal() {
+        assert!(is_valid_job_id("job-123_abc"));
+        assert!(is_valid_job_id("550e8400-e29b-41d4-a716-446655440000"));
+        for bad in [
+            "",
+            "../other",
+            "a/b",
+            r"a\b",
+            "job?foo=1",
+            "job#frag",
+            "job id",
+            "%2e%2e",
+        ] {
+            assert!(!is_valid_job_id(bad), "expected rejection for {bad:?}");
+        }
+        assert!(!is_valid_job_id(&"a".repeat(129)));
+    }
+
+    #[tokio::test]
+    async fn review_export_posts_to_job_route_and_parses_comment_headers() {
+        let server = MockServer::start().await;
+        let fake_annotated = b"PK\x03\x04annotated-docx-bytes".to_vec();
+        Mock::given(method("POST"))
+            .and(path("/review/job-42/export-docx"))
+            .and(header(SECRET_HEADER, "test-secret"))
+            .and(body_string_contains("filename=\"Master Agreement.docx\""))
+            .and(body_string_contains("original-docx-bytes"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(COMMENTS_ADDED_HEADER, "5")
+                    .insert_header(COMMENTS_ANCHORED_HEADER, "4")
+                    .insert_header(COMMENTS_FALLBACK_HEADER, "1")
+                    .set_body_bytes(fake_annotated.clone()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let exported = post_review_export_docx_multipart(
+            &http_client(),
+            &server.uri(),
+            "test-secret",
+            Some("job-42"),
+            "Master Agreement.docx",
+            b"original-docx-bytes".to_vec(),
+            None,
+            None,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exported.bytes, fake_annotated);
+        assert_eq!(exported.comments_added, 5);
+        assert_eq!(exported.anchored_count, 4);
+        assert_eq!(exported.fallback_count, 1);
+    }
+
+    #[tokio::test]
+    async fn review_export_direct_route_sends_findings_and_author() {
+        let server = MockServer::start().await;
+        let findings = r#"[{"kind":"risk","message":"Uncapped liability."}]"#;
+        Mock::given(method("POST"))
+            .and(path("/review/export-docx"))
+            .and(header(SECRET_HEADER, "test-secret"))
+            .and(body_string_contains("Uncapped liability."))
+            .and(body_string_contains("Legal Reviewer"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(COMMENTS_ADDED_HEADER, "1")
+                    .insert_header(COMMENTS_ANCHORED_HEADER, "1")
+                    .insert_header(COMMENTS_FALLBACK_HEADER, "0")
+                    .set_body_bytes(b"PK\x03\x04ok".to_vec()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let exported = post_review_export_docx_multipart(
+            &http_client(),
+            &server.uri(),
+            "test-secret",
+            None,
+            "nda.docx",
+            b"PK\x03\x04src".to_vec(),
+            Some(findings),
+            Some("Legal Reviewer"),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(exported.comments_added, 1);
+        assert_eq!(exported.anchored_count, 1);
+        assert_eq!(exported.fallback_count, 0);
+    }
+
+    #[tokio::test]
+    async fn review_export_rejects_invalid_job_id_missing_inputs_and_oversize_before_sending() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"PK\x03\x04".to_vec()))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let http = http_client();
+
+        assert_eq!(
+            post_review_export_docx_multipart(
+                &http,
+                &server.uri(),
+                "test-secret",
+                Some("../escape"),
+                "a.docx",
+                b"PK\x03\x04".to_vec(),
+                None,
+                None,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err(),
+            "invalid review job id"
+        );
+
+        assert_eq!(
+            post_review_export_docx_multipart(
+                &http,
+                &server.uri(),
+                "test-secret",
+                None,
+                "a.docx",
+                b"PK\x03\x04".to_vec(),
+                None,
+                None,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err(),
+            "missing review job id or findings"
+        );
+
+        assert_eq!(
+            post_review_export_docx_multipart(
+                &http,
+                &server.uri(),
+                "test-secret",
+                Some("job-1"),
+                "huge.docx",
+                vec![0; MAX_UPLOAD_BYTES + 1],
+                None,
+                None,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err(),
+            "This file is larger than the 50 MB upload limit."
+        );
+    }
+
+    #[tokio::test]
+    async fn review_export_surfaces_expected_client_errors_and_hides_5xx_body() {
+        let server = MockServer::start().await;
+        for (status, job_id, detail) in [
+            (404u16, "missing", "review job not found"),
+            (409u16, "queued", "Review job is not completed yet."),
+            (413u16, "big", "This file is larger than the 50 MB upload limit."),
+            (422u16, "bad", "This Word file could not be read."),
+        ] {
+            Mock::given(method("POST"))
+                .and(path(format!("/review/{job_id}/export-docx")))
+                .respond_with(
+                    ResponseTemplate::new(status)
+                        .set_body_json(serde_json::json!({"detail": detail})),
+                )
+                .mount(&server)
+                .await;
+
+            let err = post_review_export_docx_multipart(
+                &http_client(),
+                &server.uri(),
+                "test-secret",
+                Some(job_id),
+                "a.docx",
+                b"PK\x03\x04".to_vec(),
+                None,
+                None,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err, detail);
+        }
+
+        Mock::given(method("POST"))
+            .and(path("/review/boom/export-docx"))
+            .respond_with(
+                ResponseTemplate::new(500).set_body_string("Traceback: internal secret details"),
+            )
+            .mount(&server)
+            .await;
+
+        let err = post_review_export_docx_multipart(
+            &http_client(),
+            &server.uri(),
+            "test-secret",
+            Some("boom"),
+            "a.docx",
+            b"PK\x03\x04".to_vec(),
+            None,
+            None,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Word export failed");
+        assert!(!err.contains("Traceback"));
+    }
+
+    #[tokio::test]
+    async fn review_export_timeout_surfaces_timeout_message() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/review/slow/export-docx"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(b"PK\x03\x04".to_vec())
+                    .set_delay(Duration::from_millis(500)),
+            )
+            .mount(&server)
+            .await;
+
+        let err = post_review_export_docx_multipart(
+            &http_client(),
+            &server.uri(),
+            "test-secret",
+            Some("slow"),
+            "a.docx",
+            b"PK\x03\x04".to_vec(),
+            None,
+            None,
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, REVIEW_EXPORT_TIMEOUT_MESSAGE);
+    }
+
+    #[test]
+    fn atomic_review_docx_write_and_host_pinned_open_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(suggested_reviewed_docx_filename("MSA.docx"));
+        assert_eq!(dest.file_name().unwrap().to_str().unwrap(), "MSA-reviewed.docx");
+
+        write_atomically(&dest, |mut file| {
+            file.write_all(b"PK\x03\x04reviewed-docx")
+                .map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+        let state = make_state(BackendMode::Ollama, None);
+        record_exported_docx(&state, dest.clone());
+        assert_eq!(resolve_exported_docx_for_open(&state).unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"PK\x03\x04reviewed-docx");
     }
 
     // --- settings ---

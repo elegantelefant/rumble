@@ -16,6 +16,7 @@ import type { RecommendedModelInfo } from "./models/recommendedModelInfo";
 import type { ResearchRequest } from "./models/researchRequest";
 import type { ResearchResponse } from "./models/researchResponse";
 import type { ResearchResultResponse } from "./models/researchResultResponse";
+import type { ReviewExportFinding } from "./models/reviewExportFinding";
 import type { ReviewRequest } from "./models/reviewRequest";
 import type { TranslateRequest } from "./models/translateRequest";
 import type { TranslateResponse } from "./models/translateResponse";
@@ -134,6 +135,57 @@ export async function extractDocument(file: File): Promise<string> {
   return invoke<string>("extract_document", bytes, {
     headers: { [EXTRACT_FILENAME_HEADER]: encodeURIComponent(file.name) },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Review DOCX margin-comment export
+// ---------------------------------------------------------------------------
+
+const EXPORT_JOB_ID_HEADER = "X-Rumble-Job-Id";
+const EXPORT_AUTHOR_HEADER = "X-Rumble-Author";
+const EXPORT_FINDINGS_HEADER = "X-Rumble-Findings";
+
+export type ReviewDocxExportResult = {
+  saved: boolean;
+  commentsAdded: number;
+  anchoredCount: number;
+  fallbackCount: number;
+};
+
+export type ExportReviewDocxOptions = {
+  filename: string;
+  bytes: Uint8Array;
+  jobId?: string;
+  findings?: ReviewExportFinding[];
+  author?: string;
+};
+
+/**
+ * Export a copy of a reviewed `.docx` with native Word OOXML margin comments
+ * via the host's `export_review_docx` command. The host calls the sidecar,
+ * writes the annotated copy atomically via the native Save dialog, and pins
+ * the written path for `open_exported_docx`.
+ */
+export async function exportReviewDocx(
+  options: ExportReviewDocxOptions,
+): Promise<ReviewDocxExportResult> {
+  const { filename, bytes, jobId, findings, author } = options;
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+    throw `${filename} is larger than the ${MAX_UPLOAD_MB} MB upload limit.`;
+  }
+  const headers: Record<string, string> = {
+    [EXTRACT_FILENAME_HEADER]: encodeURIComponent(filename),
+  };
+  if (jobId) {
+    headers[EXPORT_JOB_ID_HEADER] = jobId;
+  }
+  if (findings !== undefined) {
+    headers[EXPORT_FINDINGS_HEADER] = encodeURIComponent(JSON.stringify(findings));
+  }
+  if (author?.trim()) {
+    headers[EXPORT_AUTHOR_HEADER] = encodeURIComponent(author.trim());
+  }
+  return invoke<ReviewDocxExportResult>("export_review_docx", bytes, { headers });
 }
 
 // ---------------------------------------------------------------------------
