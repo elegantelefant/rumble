@@ -25,11 +25,11 @@ describe("Translation", function () {
     expect(jobs).to.have.length(0);
   });
 
-  it("offers a target language while detecting the source automatically", async function () {
+  it("offers target language and model selectors while detecting the source automatically", async function () {
     const driver = getDriver();
     const selects = await driver.findElements(By.css("main select"));
     await screenshot("translation_target_dropdown");
-    expect(selects).to.have.length(1);
+    expect(selects).to.have.length(2);
     const options = await selects[0].findElements(By.css("option"));
     const values = await Promise.all(options.map((option) => option.getAttribute("value")));
     expect(values).to.deep.equal(["en", "es", "fr", "de", "zh"]);

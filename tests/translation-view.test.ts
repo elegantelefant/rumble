@@ -5,12 +5,14 @@ import { mount } from "@vue/test-utils"
 import TranslationView from "../src/views/TranslationView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+import { invalidateModels } from "../src/composables/models"
 import { flushPromises } from "@vue/test-utils"
-import { getJobResult, listJobs, translate } from "../src/api/sidecar"
+import { getJobResult, listJobs, listModels, translate } from "../src/api/sidecar"
 
 vi.mock("../src/api/sidecar", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/api/sidecar")>()),
   listJobs: vi.fn(),
+  listModels: vi.fn(),
   getJobResult: vi.fn(),
   translate: vi.fn(),
 }))
@@ -36,10 +38,12 @@ function mountTranslation() {
 }
 
 beforeEach(() => {
-  // Every launch starts in local mode, where the fallback model is offered.
+  // Every launch starts in local mode.
   backendMode.value = "ollama"
+  invalidateModels()
   vi.clearAllMocks()
   vi.mocked(listJobs).mockResolvedValue([])
+  vi.mocked(listModels).mockResolvedValue({ models: [] })
 })
 
 afterEach(() => {
@@ -53,13 +57,13 @@ describe("TranslationView", () => {
     expect(wrapper.find("h1").text()).toBe("Translation")
   })
 
-  it("renders only the target language selector without inert source or model controls", () => {
+  it("renders target language and wired model selectors without inert source language control", () => {
     const wrapper = mountTranslation()
     const selects = wrapper.findAll("select")
-    expect(selects).toHaveLength(1)
+    expect(selects).toHaveLength(2)
     expect(wrapper.text()).toContain("Target language")
+    expect(wrapper.text()).toContain("Model")
     expect(wrapper.text()).not.toContain("Source language")
-    expect(wrapper.text()).not.toContain("Ollama · llama3.2")
     expect(wrapper.text()).not.toContain("Elefant Legal Blend")
   })
 
@@ -294,5 +298,53 @@ it("keeps late translations in history without overwriting a newer revision", as
   expect(output.element.value).toBe("")
   expect(wrapper.get("aside li button").text()).toContain("→ ES")
   expect(translate).toHaveBeenCalledWith({ text: "Matter A", target_lang: "es" })
+  wrapper.unmount()
+})
+
+it("passes the selected model to translate, renders drift banner, and refreshes on focus", async () => {
+  vi.mocked(listModels)
+    .mockResolvedValueOnce({
+      models: [
+        { id: "llama3.2:latest", provider: "ollama", name: "llama3.2:latest", default: true },
+        { id: "gemma3:12b", provider: "ollama", name: "gemma3:12b", default: false },
+      ],
+      advisory: {
+        kind: "embedding_only",
+        message: "Only embedding models are installed in Ollama.",
+        pull_command: "ollama pull qwen3:8b",
+      },
+    })
+    .mockResolvedValueOnce({
+      models: [
+        { id: "qwen3:8b", provider: "ollama", name: "qwen3:8b", default: true },
+        { id: "gemma3:12b", provider: "ollama", name: "gemma3:12b", default: false },
+      ],
+      advisory: { kind: "none", message: "", pull_command: "" },
+    })
+  vi.mocked(translate).mockResolvedValue({ translated_text: "Le contrat est valide." } as never)
+
+  const wrapper = mountTranslation()
+  await flushPromises()
+
+  expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain("Chat model needed in Ollama")
+
+  window.dispatchEvent(new Event("focus"))
+  await flushPromises()
+
+  expect(listModels).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(false)
+
+  await wrapper.get('[data-testid="model-selector-select"]').setValue("gemma3:12b")
+  await wrapper.find("select").setValue("fr")
+  await wrapper.findAll("textarea")[0].setValue("The contract is valid.")
+  await wrapper.get("button.btn-primary").trigger("click")
+  await flushPromises()
+
+  expect(translate).toHaveBeenCalledWith({
+    text: "The contract is valid.",
+    target_lang: "fr",
+    model: "gemma3:12b",
+  })
   wrapper.unmount()
 })

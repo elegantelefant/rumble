@@ -168,7 +168,7 @@ test.describe("4. Keyboard Navigation", () => {
   test("4b. command palette keyboard navigation", async ({ page }) => {
     await gotoRoute(page, "/review");
     await page.getByRole("button", { name: "Open shortcuts" }).click();
-    const options = page.getByRole("option");
+    const options = page.getByRole("dialog", { name: "Command palette" }).getByRole("option");
 
     // Highlight starts on the first option; #124 added "Help" as a new
     // first entry, shifting every later item by one. Walk by position
@@ -216,14 +216,14 @@ test.describe("4. Keyboard Navigation", () => {
 // ═══════════════════════════════════════
 
 test.describe("5. Edge Cases", () => {
-  test("5a. translation exposes only target language without inert controls", async ({ page }) => {
+  test("5a. translation exposes target language and wired model selector without inert source control", async ({ page }) => {
     await gotoRoute(page, "/translation");
     const target = page.getByLabel("Target language");
     await expect(target).toBeVisible();
     await target.selectOption("en");
     await expect(target).toHaveValue("en");
     await expect(page.getByLabel("Source language")).not.toBeVisible();
-    await expect(page.getByLabel("Model")).not.toBeVisible();
+    await expect(page.getByLabel("Model", { exact: true })).toBeVisible();
     await page.screenshot({ path: S("05a-target-language-only"), fullPage: true });
   });
 

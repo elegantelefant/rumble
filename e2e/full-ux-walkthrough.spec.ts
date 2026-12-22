@@ -435,10 +435,10 @@ test.describe("7. Translation", () => {
     await page.screenshot({ path: S("07b-translation-history"), fullPage: true });
   });
 
-  test("7c. target language selector without inert controls", async ({ page }) => {
+  test("7c. target language and model selectors without inert source control", async ({ page }) => {
     await expect(page.getByText("Target language")).toBeVisible();
     await expect(page.getByText("Source language")).not.toBeVisible();
-    await expect(page.getByLabel("Model")).not.toBeVisible();
+    await expect(page.getByLabel("Model", { exact: true })).toBeVisible();
     await page.screenshot({ path: S("07c-translation-selectors"), fullPage: true });
   });
 

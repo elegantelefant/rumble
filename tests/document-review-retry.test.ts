@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 vi.mock("../src/api/sidecar", () => ({
+  listModels: vi.fn().mockResolvedValue({ models: [] }),
   listReviewSessions: vi.fn().mockResolvedValue([]),
   createChat: vi.fn(),
   getChat: vi.fn(),

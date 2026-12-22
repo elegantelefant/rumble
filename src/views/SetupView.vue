@@ -22,7 +22,7 @@ const SIDECAR_START_POLL_MS = 500;
 const SIDECAR_START_TIMED_OUT =
   "Rumble's local service didn't finish starting within 2 minutes. Settings → Open logs folder has the details.";
 const OLLAMA_URL = "https://ollama.com";
-const PULL_COMMAND = "ollama pull llama3.2";
+const PULL_COMMAND = "ollama pull qwen3:8b";
 
 const router = useRouter();
 const state = ref<SetupState>("checking");
@@ -284,7 +284,7 @@ onMounted(checkStatus);
           <div>
             <h2 class="text-xl font-semibold text-[var(--primary-900)]">Pull a model</h2>
             <p class="mt-1 text-sm text-[var(--primary-500)]">
-              Ollama is running, but you need at least one AI model. We recommend <span class="font-mono font-medium">llama3.2</span> (fast, capable, and only 2 GB).
+              Ollama is running, but you need at least one chat model. We recommend <span class="font-mono font-medium">qwen3:8b</span> (fast with strong structured legal reasoning on 16 GB+ machines).
             </p>
           </div>
 
@@ -301,7 +301,7 @@ onMounted(checkStatus);
               </button>
             </div>
             <p class="mt-2 text-xs text-[var(--primary-500)]">
-              This downloads ~2 GB. It only needs to happen once.
+              This downloads ~5 GB once. On 32 GB+ machines, you can also pull larger local models such as <span class="font-mono">gemma3:12b</span>, <span class="font-mono">gpt-oss:20b</span>, or <span class="font-mono">qwen3:32b</span>.
             </p>
           </div>
 

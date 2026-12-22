@@ -5,6 +5,9 @@ import { backendRegistry } from "../modules/backend/backendClient";
 import { getJobResult, listJobs, translate } from "../api/sidecar";
 import type { JobResponse } from "../api/models/jobResponse";
 import { useToast } from "../composables/toast";
+import { useModels } from "../composables/models";
+import ModelDriftBanner from "../components/ModelDriftBanner.vue";
+import ModelSelector from "../components/ModelSelector.vue";
 import { generateId } from "../utils/ids";
 
 type TranslationJob = {
@@ -18,6 +21,20 @@ type TranslationJob = {
   lastUpdated: string;
   restored?: boolean;
 };
+
+const { availableModels, loadModels } = useModels();
+const selectedModel = ref("");
+watch(
+  availableModels,
+  (list) => {
+    if (!list.length) {
+      selectedModel.value = "";
+    } else if (!selectedModel.value || !list.some((m) => m.id === selectedModel.value)) {
+      selectedModel.value = list[0].id;
+    }
+  },
+  { immediate: true },
+);
 
 const targetLanguage = ref("es");
 const sourceText = ref("");
@@ -152,7 +169,10 @@ function reloadHistory() {
   });
 }
 onMounted(reloadHistory);
-onActivated(reloadHistory);
+onActivated(() => {
+  void loadModels();
+  reloadHistory();
+});
 
 async function runTranslation() {
   const input = sourceText.value.trim();
@@ -165,6 +185,7 @@ async function runTranslation() {
     const response = await translate({
       text: input,
       target_lang: language,
+      ...(selectedModel.value ? { model: selectedModel.value } : {}),
     });
     const output = response.translated_text;
 
@@ -213,6 +234,8 @@ const dashboardNotes = computed(() => [
         Draft Quality • Verify before filing
       </div>
     </header>
+
+    <ModelDriftBanner />
 
     <button v-if="IS_DEV_BUILD" class="btn-secondary text-xs" type="button" @click="showApiDocs = !showApiDocs">
       {{ showApiDocs ? "Hide API surface" : "API surface" }}
@@ -287,17 +310,20 @@ const dashboardNotes = computed(() => [
       </aside>
 
       <section class="card flex h-full flex-col space-y-4">
-        <div class="max-w-xs">
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Target language
-            <select v-model="targetLanguage" class="input mt-1">
-              <option value="en">English</option>
-              <option value="es">Spanish</option>
-              <option value="fr">French</option>
-              <option value="de">German</option>
-              <option value="zh">Chinese</option>
-            </select>
-          </label>
+        <div class="flex flex-wrap items-end gap-4">
+          <div class="w-full max-w-xs">
+            <label class="text-sm font-medium text-[var(--primary-700)]">
+              Target language
+              <select v-model="targetLanguage" class="input mt-1">
+                <option value="en">English</option>
+                <option value="es">Spanish</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="zh">Chinese</option>
+              </select>
+            </label>
+          </div>
+          <ModelSelector v-model="selectedModel" :refresh-on-focus="true" label="Model" />
         </div>
 
         <div class="grid gap-4 md:grid-cols-2">
