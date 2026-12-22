@@ -13053,6 +13053,193 @@
         }
       }
     },
+    "/review/export-docx": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Export Review Docx Direct",
+        "description": "Inject review findings as native Word OOXML margin comments into a copy of the uploaded .docx.",
+        "operationId": "export_review_docx_direct",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_export_review_docx_direct"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Annotated Word (.docx) copy with native OOXML margin comments",
+            "headers": {
+              "X-Rumble-Comments-Added": {
+                "description": "Total number of margin comments injected",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Rumble-Comments-Anchored": {
+                "description": "Comments anchored via exact, normalized, clause, or fuzzy match",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Rumble-Comments-Fallback": {
+                "description": "Comments anchored via paragraph-1 fallback",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/review/{job_id}/export-docx": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Export Review Job Docx",
+        "description": "Inject findings from a completed review job (or an optional findings JSON override) as native Word OOXML margin comments into a copy of the uploaded .docx.",
+        "operationId": "export_review_job_docx",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_export_review_job_docx"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Annotated Word (.docx) copy with native OOXML margin comments",
+            "headers": {
+              "X-Rumble-Comments-Added": {
+                "description": "Total number of margin comments injected",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Rumble-Comments-Anchored": {
+                "description": "Comments anchored via exact, normalized, clause, or fuzzy match",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Rumble-Comments-Fallback": {
+                "description": "Comments anchored via paragraph-1 fallback",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Review job is not completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Stored review result malformed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/research": {
       "post": {
         "tags": [
@@ -23377,6 +23564,191 @@
           "text"
         ],
         "title": "ExtractDocumentResponse"
+      },
+      "ReviewExportFinding": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "clause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clause"
+          },
+          "target_quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Quote"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          },
+          "suggested_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReviewExportFinding"
+      },
+      "Body_export_review_docx_direct": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "title": "File"
+          },
+          "findings": {
+            "type": "string",
+            "title": "Findings",
+            "description": "JSON array of ReviewExportFinding objects to inject as native Word margin comments."
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "findings"
+        ],
+        "title": "Body_export_review_docx_direct"
+      },
+      "Body_export_review_job_docx": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "title": "File"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings",
+            "description": "Optional JSON array of ReviewExportFinding objects overriding the stored review job issues."
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_export_review_job_docx"
       }
     },
     "securitySchemes": {

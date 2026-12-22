@@ -2570,6 +2570,42 @@ class ExtractDocumentResponse(BaseModel):
     text: str = Field(..., title='Text')
 
 
+class ReviewExportFinding(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: str | None = Field(None, title='Kind')
+    severity: str | None = Field(None, title='Severity')
+    title: str | None = Field(None, title='Title')
+    message: str | None = Field(None, title='Message')
+    explanation: str | None = Field(None, title='Explanation')
+    location: str | None = Field(None, title='Location')
+    clause: str | None = Field(None, title='Clause')
+    target_quote: str | None = Field(None, title='Target Quote')
+    suggestion: str | None = Field(None, title='Suggestion')
+    suggested_revision: str | None = Field(None, title='Suggested Revision')
+
+
+class BodyExportReviewDocxDirect(BaseModel):
+    file: bytes = Field(..., title='File')
+    findings: str = Field(
+        ...,
+        description='JSON array of ReviewExportFinding objects to inject as native Word margin comments.',
+        title='Findings',
+    )
+    author: str | None = Field(None, title='Author')
+
+
+class BodyExportReviewJobDocx(BaseModel):
+    file: bytes = Field(..., title='File')
+    findings: str | None = Field(
+        None,
+        description='Optional JSON array of ReviewExportFinding objects overriding the stored review job issues.',
+        title='Findings',
+    )
+    author: str | None = Field(None, title='Author')
+
+
 class BriefcaseItemBatchRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',

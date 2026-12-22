@@ -22,6 +22,7 @@ from models.generated import (
     ReadyResponse,
     ResearchResponse,
     ResearchResultResponse,
+    ReviewExportFinding,
     SummariseChatResponse,
     SummariseDocumentResponse,
     SummariseSearchResponse,
@@ -202,3 +203,38 @@ async def test_extract_rejection_matches_contract(client):
     )
     assert resp.status_code == 422
     ErrorResponse(**resp.json())
+
+
+# --- Review DOCX export ---
+
+
+async def test_review_export_docx_errors_and_finding_model_match_contract(client):
+    from pydantic import ValidationError
+
+    # Accepts both ReviewIssue-shaped and rich finding fields; forbids unknown keys.
+    ReviewExportFinding(kind="risk", message="Uncapped liability.", location="Clause 4", suggestion="Cap it.")
+    ReviewExportFinding(
+        target_quote="unlimited liability",
+        clause="Clause 4",
+        severity="high",
+        title="Uncapped liability",
+        explanation="Exposes client.",
+        suggested_revision="Cap at fees paid.",
+    )
+    with pytest.raises(ValidationError):
+        ReviewExportFinding(message="Ok", unknown_key="nope")
+
+    resp_404 = await client.post(
+        "/review/missing-job/export-docx",
+        files={"file": ("contract.docx", b"not-a-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert resp_404.status_code == 404
+    ErrorResponse(**resp_404.json())
+
+    resp_422 = await client.post(
+        "/review/export-docx",
+        files={"file": ("contract.docx", b"not-a-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        data={"findings": json.dumps([{"kind": "risk", "message": "Check clause."}])},
+    )
+    assert resp_422.status_code == 422
+    ErrorResponse(**resp_422.json())
