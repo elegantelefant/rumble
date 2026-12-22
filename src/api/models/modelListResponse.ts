@@ -5,10 +5,16 @@
  * Legal AI platform API. Provides search, drafting, review, research, translation, citation checking, and conversational AI for legal professionals.
  * OpenAPI spec version: 0.1.0
  */
+import type { ModelAdvisory } from './modelAdvisory.ts';
 import type { ModelInfo } from './modelInfo.ts';
+import type { RecommendedModelInfo } from './recommendedModelInfo.ts';
 
 export interface ModelListResponse {
   models?: ModelInfo[];
   /** Why no models can be listed, e.g. Ollama unreachable, a refused OLLAMA_BASE_URL or default model, or no local model pulled */
   error?: string | null;
+  /** Versioned manifest of recommended local Ollama models for this Rumble release */
+  recommended?: RecommendedModelInfo[] | null;
+  /** Non-blocking guidance when installed local Ollama models are embedding-only, small, or outdated */
+  advisory?: ModelAdvisory | null;
 }

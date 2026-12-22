@@ -94,3 +94,157 @@ def test_is_cloud_model_true(name):
 @pytest.mark.parametrize("name", ["llama3.2", "qwen3.5:latest", "llama3.2:latest"])
 def test_is_cloud_model_false(name):
     assert not mode.is_cloud_model(name)
+
+
+def test_recommended_ollama_models_manifest():
+    assert mode.DEFAULT_OLLAMA_MODEL == "qwen3:8b"
+    recommended = mode.recommended_ollama_models()
+    ids = [m["id"] for m in recommended]
+    assert ids == ["qwen3:8b", "gemma3:12b", "gpt-oss:20b", "qwen3:32b"]
+    starter = recommended[0]
+    assert starter["default"] is True
+    assert starter["tier"] == "16 GB"
+    assert starter["pull_command"] == "ollama pull qwen3:8b"
+    tiers = {m["id"]: m["tier"] for m in recommended}
+    assert tiers["gemma3:12b"] == "16-24 GB"
+    assert tiers["gpt-oss:20b"] == "32 GB+"
+    assert tiers["qwen3:32b"] == "32 GB+"
+    # Returns fresh copies so callers cannot mutate the module constant.
+    recommended[0]["id"] = "mutated"
+    assert mode.RECOMMENDED_OLLAMA_MODELS[0]["id"] == "qwen3:8b"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "nomic-embed-text",
+        "nomic-embed-text:latest",
+        "mxbai-embed-large:latest",
+        "bge-m3",
+        "bge-m3:567m",
+        "all-minilm:l6-v2",
+        "snowflake-arctic-embed:335m",
+        "snowflake-arctic-embed2:latest",
+        "embeddinggemma:300m",
+        "org/custom-embed:v1",
+    ],
+)
+def test_is_embedding_model_true(name):
+    assert mode.is_embedding_model(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["qwen3:8b", "gemma3:12b", "gpt-oss:20b", "qwen3:32b", "llama3.2:latest", "mistral:7b"],
+)
+def test_is_embedding_model_false(name):
+    assert not mode.is_embedding_model(name)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        {"name": "my-vectors:latest", "details": {"family": "nomic-bert"}},
+        {"name": "custom-model:latest", "details": {"families": ["bert"]}},
+        {"name": "custom-model:latest", "details": {"family": "text-embed"}},
+    ],
+)
+def test_is_embedding_tag_detects_architecture_family(tag):
+    assert mode.is_embedding_tag(tag)
+
+
+def test_local_model_names_filters_cloud_and_embedding():
+    tags = [
+        {"name": "nomic-embed-text:latest"},
+        {"name": "bge-m3:latest"},
+        {"name": "qwen3.5:cloud"},
+        {"name": "custom-vec:latest", "details": {"family": "nomic-bert"}},
+        {"name": "qwen3:8b"},
+        {"name": "llama3.2:latest"},
+    ]
+    assert mode.local_model_names(tags) == ["qwen3:8b", "llama3.2:latest"]
+
+
+def test_resolve_default_prefers_qwen3_8b_and_falls_back_to_first_chat_model(monkeypatch):
+    monkeypatch.delenv("OLLAMA_DEFAULT_MODEL", raising=False)
+    assert mode.resolve_default([{"name": "llama3.2:latest"}, {"name": "qwen3:8b"}]) == "qwen3:8b"
+    assert (
+        mode.resolve_default([{"name": "nomic-embed-text:latest"}, {"name": "llama3.2:latest"}])
+        == "llama3.2:latest"
+    )
+
+
+def test_resolve_default_raises_no_local_model_when_only_embeddings_installed(monkeypatch):
+    monkeypatch.delenv("OLLAMA_DEFAULT_MODEL", raising=False)
+    with pytest.raises(mode.NoLocalModel, match="embedding"):
+        mode.resolve_default([{"name": "nomic-embed-text:latest"}, {"name": "bge-m3:latest"}])
+
+
+def test_local_model_refuses_embedding_by_name_or_metadata():
+    with pytest.raises(ValueError, match="embedding"):
+        mode.local_model("nomic-embed-text:latest", [{"name": "nomic-embed-text:latest"}])
+    with pytest.raises(ValueError, match="embedding"):
+        mode.local_model(
+            "custom-vec:latest",
+            [{"name": "custom-vec:latest", "details": {"family": "nomic-bert"}}],
+        )
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        [{"name": "qwen3:8b"}],
+        [{"name": "gemma3:12b"}],
+        [{"name": "gpt-oss:20b"}],
+        [{"name": "qwen3:32b"}],
+        [{"name": "qwen3:8b-q4_K_M"}],
+        [{"name": "qwen2.5:7b"}],
+        [{"name": "qwen2.5:14b"}],
+        [{"name": "gemma4:12b"}],
+        [{"name": "llama3.3:70b"}],
+        [{"name": "deepseek-r1:8b"}],
+        [{"name": "mistral:7b"}],
+        [{"name": "mistral:latest"}],
+        [{"name": "gemma3:latest", "details": {"parameter_size": "12.2B"}}],
+        [{"name": "llama3.2:latest"}, {"name": "qwen3:8b"}],
+    ],
+)
+def test_compute_model_advisory_none_for_recommended_or_strong_models(tags):
+    advisory = mode.compute_model_advisory(tags)
+    assert advisory == {"kind": "none", "message": "", "pull_command": ""}
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        [{"name": "llama3.2:latest"}],
+        [{"name": "llama3.2:3b"}],
+        [{"name": "phi3:mini"}],
+        [{"name": "tinyllama:latest"}],
+        [{"name": "qwen3:4b"}],
+        [{"name": "qwen3:1.7b"}],
+        [{"name": "gemma3:4b"}],
+        [{"name": "gemma3:latest"}],
+        [{"name": "deepseek-r1:1.5b"}],
+        [{"name": "nomic-embed-text:latest"}, {"name": "llama3.2:latest"}],
+    ],
+)
+def test_compute_model_advisory_outdated_or_small(tags):
+    advisory = mode.compute_model_advisory(tags)
+    assert advisory["kind"] == "outdated_or_small"
+    assert advisory["pull_command"] == "ollama pull qwen3:8b"
+    assert advisory["message"]
+    assert "\u2014" not in advisory["message"]
+
+
+def test_compute_model_advisory_embedding_only():
+    advisory = mode.compute_model_advisory([{"name": "nomic-embed-text:latest"}, {"name": "bge-m3:latest"}])
+    assert advisory["kind"] == "embedding_only"
+    assert advisory["pull_command"] == "ollama pull qwen3:8b"
+    assert "embedding" in advisory["message"].lower()
+    assert "\u2014" not in advisory["message"]
+
+
+def test_compute_model_advisory_empty_or_cloud_only():
+    assert mode.compute_model_advisory([])["kind"] == "none"
+    assert mode.compute_model_advisory([{"name": "qwen3.5:cloud"}])["kind"] == "none"

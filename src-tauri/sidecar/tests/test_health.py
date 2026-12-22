@@ -167,3 +167,67 @@ async def test_models_ollama_bypasses_inherited_proxy_env(client, monkeypatch, f
     resp = await client.get("/models")
 
     assert [m["id"] for m in resp.json()["models"]] == ["llama3.2:latest"]
+
+
+async def test_models_ollama_filters_embedding_models_and_keeps_chat_models(client, monkeypatch, fake_ollama):
+    monkeypatch.delenv("RUMBLE_BACKEND_MODE", raising=False)
+    fake_ollama.set_tags(
+        "nomic-embed-text:latest",
+        "mxbai-embed-large:latest",
+        "bge-m3:latest",
+        "all-minilm:l6-v2",
+        "snowflake-arctic-embed:335m",
+        "llama3.2:latest",
+        "qwen3:8b",
+    )
+
+    data = (await client.get("/models")).json()
+
+    assert [m["id"] for m in data["models"]] == ["llama3.2:latest", "qwen3:8b"]
+    defaults = [m["id"] for m in data["models"] if m["default"]]
+    assert defaults == ["qwen3:8b"]
+    assert data["advisory"]["kind"] == "none"
+    assert [r["id"] for r in data["recommended"]] == ["qwen3:8b", "gemma3:12b", "gpt-oss:20b", "qwen3:32b"]
+
+
+async def test_ready_not_ready_when_only_embedding_models_installed(client, monkeypatch, fake_ollama):
+    monkeypatch.delenv("RUMBLE_BACKEND_MODE", raising=False)
+    fake_ollama.set_tags("nomic-embed-text:latest", "bge-m3:latest")
+
+    data = (await client.get("/ready")).json()
+
+    assert data["status"] == "not_ready"
+    assert data["checks"] == {"models": "none"}
+    assert "embedding" in data["error"].lower()
+
+
+async def test_models_reports_embedding_only_advisory(client, monkeypatch, fake_ollama):
+    monkeypatch.delenv("RUMBLE_BACKEND_MODE", raising=False)
+    fake_ollama.set_tags("nomic-embed-text:latest")
+
+    data = (await client.get("/models")).json()
+
+    assert data["models"] == []
+    assert "embedding" in data["error"].lower()
+    assert data["advisory"]["kind"] == "embedding_only"
+    assert data["advisory"]["pull_command"] == "ollama pull qwen3:8b"
+    assert len(data["recommended"]) == 4
+
+
+async def test_models_reports_outdated_or_small_advisory(client, monkeypatch, fake_ollama):
+    monkeypatch.delenv("RUMBLE_BACKEND_MODE", raising=False)
+    fake_ollama.set_tags("llama3.2:latest", "phi3:mini")
+
+    data = (await client.get("/models")).json()
+
+    assert [m["id"] for m in data["models"]] == ["llama3.2:latest", "phi3:mini"]
+    assert data["advisory"]["kind"] == "outdated_or_small"
+    assert data["advisory"]["pull_command"] == "ollama pull qwen3:8b"
+
+
+async def test_models_byok_omits_ollama_advisory(client, monkeypatch):
+    monkeypatch.setenv("RUMBLE_BACKEND_MODE", "byok")
+    data = (await client.get("/models")).json()
+    assert "models" in data
+    assert "advisory" not in data
+    assert "recommended" not in data

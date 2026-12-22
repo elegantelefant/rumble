@@ -1443,6 +1443,33 @@ class ModelInfo(BaseModel):
     default: bool | None = Field(False, title='Default')
 
 
+class ModelAdvisoryKind(StrEnum):
+    none = 'none'
+    outdated_or_small = 'outdated_or_small'
+    embedding_only = 'embedding_only'
+
+
+class ModelAdvisory(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: ModelAdvisoryKind
+    message: str = Field(..., title='Message')
+    pull_command: str = Field(..., title='Pull Command')
+
+
+class RecommendedModelInfo(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: str = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    tier: str = Field(..., title='Tier')
+    notes: str = Field(..., title='Notes')
+    default: bool | None = Field(False, title='Default')
+    pull_command: str = Field(..., title='Pull Command')
+
+
 class ModelListResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1452,6 +1479,16 @@ class ModelListResponse(BaseModel):
         None,
         description='Why no models can be listed, e.g. Ollama unreachable, a refused OLLAMA_BASE_URL or default model, or no local model pulled',
         title='Error',
+    )
+    recommended: list[RecommendedModelInfo] | None = Field(
+        None,
+        description='Versioned manifest of recommended local Ollama models for this Rumble release',
+        title='Recommended',
+    )
+    advisory: ModelAdvisory | None = Field(
+        None,
+        description='Non-blocking guidance when installed local Ollama models are embedding-only, small, or outdated',
+        title='Advisory',
     )
 
 

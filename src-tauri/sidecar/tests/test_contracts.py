@@ -48,7 +48,24 @@ async def test_models_matches_contract(client, monkeypatch, fake_ollama):
     monkeypatch.delenv("RUMBLE_BACKEND_MODE", raising=False)
     fake_ollama.set_tags("llama3.2:latest")
     resp = await client.get("/models")
-    ModelListResponse(**resp.json())
+    validated = ModelListResponse(**resp.json())
+    assert validated.advisory is not None
+    assert validated.advisory.kind == "outdated_or_small"
+    assert validated.recommended is not None
+
+
+async def test_models_recommended_and_embedding_only_match_contract(client, monkeypatch, fake_ollama):
+    monkeypatch.delenv("RUMBLE_BACKEND_MODE", raising=False)
+    fake_ollama.set_tags("qwen3:8b")
+    validated_ok = ModelListResponse(**(await client.get("/models")).json())
+    assert validated_ok.advisory is not None
+    assert validated_ok.advisory.kind == "none"
+
+    fake_ollama.set_tags("nomic-embed-text:latest")
+    validated_embed = ModelListResponse(**(await client.get("/models")).json())
+    assert validated_embed.models == []
+    assert validated_embed.advisory is not None
+    assert validated_embed.advisory.kind == "embedding_only"
 
 
 async def test_models_error_matches_contract(client, monkeypatch):

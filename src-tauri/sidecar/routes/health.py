@@ -45,17 +45,31 @@ async def list_models() -> dict:
     if current == "byok":
         return {"models": llm.byok_models()}
 
-    # Ollama mode: query local models, filtering out cloud models
+    recommended = mode_service.recommended_ollama_models()
+
+    # Ollama mode: query local chat models, filtering out cloud and embedding-only models
     try:
         tags = await mode_service.ollama_tags()
-        mode_service.resolve_default(tags)
+        resolved_default = mode_service.resolve_default(tags)
     except (httpx.HTTPError, httpx.ConnectError, httpx.TimeoutException):
-        return {"models": [], "error": "ollama unreachable"}
+        return {"models": [], "error": "ollama unreachable", "recommended": recommended}
+    except mode_service.NoLocalModel as exc:
+        return {
+            "models": [],
+            "error": str(exc),
+            "recommended": recommended,
+            "advisory": mode_service.compute_model_advisory(tags),
+        }
     except ValueError as exc:
-        return {"models": [], "error": str(exc)}
+        return {"models": [], "error": str(exc), "recommended": recommended}
+
     names = mode_service.local_model_names(tags)
     models = [
-        {"id": name, "provider": "ollama", "name": name, "default": i == 0}
-        for i, name in enumerate(names)
+        {"id": name, "provider": "ollama", "name": name, "default": name == resolved_default}
+        for name in names
     ]
-    return {"models": models}
+    return {
+        "models": models,
+        "recommended": recommended,
+        "advisory": mode_service.compute_model_advisory(tags),
+    }
