@@ -8,6 +8,9 @@ import { createChat, createReviewJob, extractDocument, getChat, listReviewSessio
 import type { ReviewFile, SavedReviewSession } from "../api/sidecar";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
+import { useModels } from "../composables/models";
+import ModelDriftBanner from "../components/ModelDriftBanner.vue";
+import ModelSelector from "../components/ModelSelector.vue";
 import type { ChatMessage } from "../types/chat";
 import { generateId, formatTimestamp } from "../utils/ids";
 import { formatSize } from "../utils";
@@ -17,6 +20,20 @@ import type { ReviewIssueKind } from "../api/models/reviewIssueKind";
 
 const toasts = useToast();
 const router = useRouter();
+const { availableModels, loadModels } = useModels();
+const selectedModel = ref("");
+
+watch(
+  availableModels,
+  (list) => {
+    if (!list.length) {
+      selectedModel.value = "";
+    } else if (!selectedModel.value || !list.some((m) => m.id === selectedModel.value)) {
+      selectedModel.value = list[0].id;
+    }
+  },
+  { immediate: true },
+);
 
 // Only local (Ollama) mode keeps a document local; BYOK and Premium
 // send its text to a provider for review. Read the same mode as TopBar's pill
@@ -145,6 +162,7 @@ function reloadReviewSessions() {
 onMounted(reloadReviewSessions);
 onActivated(() => {
   void loadBackendMode();
+  void loadModels();
   reloadReviewSessions();
 });
 
@@ -319,6 +337,7 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
       text: fileText,
       instructions: file.prompt ?? undefined,
       context: { review_session: file },
+      ...(selectedModel.value ? { model: selectedModel.value } : {}),
     });
 
     const session = sessions.value[file.id];
@@ -460,9 +479,12 @@ async function askQuestion() {
   const assistantMsg = session.messages[session.messages.length - 1];
 
   try {
-    const fullText = await streamMessage(session.chatId, content, (chunk) => {
+    const onDelta = (chunk: string) => {
       assistantMsg.content += chunk;
-    });
+    };
+    const fullText = selectedModel.value
+      ? await streamMessage(session.chatId, content, onDelta, selectedModel.value)
+      : await streamMessage(session.chatId, content, onDelta);
     // Ensure final text matches in case the "done" event corrected it
     assistantMsg.content = fullText;
     session.file.lastReviewedAt = new Date().toISOString();
@@ -508,7 +530,8 @@ const workflowSteps = [
         <h1 class="h1">Document Review</h1>
         <p class="body-muted">Review and chat with your documents.</p>
       </div>
-      <div class="flex items-start gap-3 md:items-center">
+      <div class="flex flex-wrap items-center gap-3">
+        <ModelSelector v-model="selectedModel" :refresh-on-focus="true" label="Model" />
         <span v-if="modeKnown" class="badge-trust">{{ confidentiality.label }}</span>
         <button
           v-if="IS_DEV_BUILD"
@@ -520,6 +543,8 @@ const workflowSteps = [
         </button>
       </div>
     </header>
+
+    <ModelDriftBanner />
 
     <section v-if="showApiDocs" class="card space-y-3 text-xs text-[var(--primary-600)]">
       <header class="flex items-center justify-between">

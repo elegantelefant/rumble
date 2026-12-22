@@ -6,11 +6,14 @@ import { defineComponent, h, KeepAlive, ref } from "vue"
 import { invoke } from "@tauri-apps/api/core"
 import DocumentReviewView from "../src/views/DocumentReviewView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
+import { backendMode } from "../src/composables/backendMode"
+import { invalidateModels } from "../src/composables/models"
 import {
   createChat,
   createReviewJob,
   extractDocument,
   getChat,
+  listModels,
   listReviewSessions,
   seedContext,
   sendMessage,
@@ -26,6 +29,7 @@ vi.mock("../src/api/sidecar", () => ({
   createChat: vi.fn(),
   createReviewJob: vi.fn(),
   getChat: vi.fn(),
+  listModels: vi.fn(),
   listReviewSessions: vi.fn(),
   extractDocument: vi.fn(),
   seedContext: vi.fn(),
@@ -36,6 +40,9 @@ vi.mock("../src/api/sidecar", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  backendMode.value = "ollama"
+  invalidateModels()
+  vi.mocked(listModels).mockResolvedValue({ models: [] })
   vi.mocked(listReviewSessions).mockResolvedValue([])
   vi.mocked(invoke).mockResolvedValue("ollama")
   vi.mocked(extractDocument).mockResolvedValue("clause one")
@@ -298,5 +305,75 @@ describe("DocumentReviewView streamed answer", () => {
     finish("The notice period is 30 days.")
     await flushPromises()
     expect(wrapper.text()).toContain("The notice period is 30 days.")
+  })
+})
+
+describe("DocumentReviewView model selector and drift banner", () => {
+  it("passes the selected model to createReviewJob and streamMessage, renders drift banner, and refreshes on focus", async () => {
+    vi.mocked(listModels)
+      .mockResolvedValueOnce({
+        models: [
+          { id: "llama3.2:latest", provider: "ollama", name: "llama3.2:latest", default: true },
+          { id: "gemma3:12b", provider: "ollama", name: "gemma3:12b", default: false },
+        ],
+        advisory: {
+          kind: "outdated_or_small",
+          message: "Pull qwen3:8b for stronger structured legal review.",
+          pull_command: "ollama pull qwen3:8b",
+        },
+      })
+      .mockResolvedValueOnce({
+        models: [
+          { id: "qwen3:8b", provider: "ollama", name: "qwen3:8b", default: true },
+          { id: "gemma3:12b", provider: "ollama", name: "gemma3:12b", default: false },
+        ],
+        advisory: { kind: "none", message: "", pull_command: "" },
+      })
+    vi.mocked(streamMessage).mockResolvedValue("Follow-up reply.")
+
+    const wrapper = mountReview()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="model-drift-command"]').text()).toBe("ollama pull qwen3:8b")
+
+    const select = wrapper.get('[data-testid="model-selector-select"]')
+    await select.setValue("gemma3:12b")
+
+    const file = new File(["clause one"], "contract.txt", { type: "text/plain" })
+    const input = wrapper.find('input[type="file"]')
+    Object.defineProperty(input.element, "files", { value: [file], configurable: true })
+    await input.trigger("change")
+    await flushPromises()
+
+    expect(createReviewJob).toHaveBeenCalledWith({
+      text: "clause one",
+      instructions: undefined,
+      context: { review_session: expect.objectContaining({ name: "contract.txt" }) },
+      model: "gemma3:12b",
+    })
+
+    await wrapper.find("#document-question").setValue("Summarize clause one")
+    await wrapper.find("form").trigger("submit")
+    await flushPromises()
+
+    expect(streamMessage).toHaveBeenCalledWith(
+      "chat-1",
+      "Summarize clause one",
+      expect.any(Function),
+      "gemma3:12b",
+    )
+
+    // Window focus refreshes models and clears the drift banner once qwen3:8b is installed.
+    window.dispatchEvent(new Event("focus"))
+    await flushPromises()
+
+    expect(listModels).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="model-selector-select"] option').map((o) => o.text())).toEqual([
+      "qwen3:8b",
+      "gemma3:12b",
+    ])
+    wrapper.unmount()
   })
 })

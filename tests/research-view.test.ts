@@ -6,13 +6,15 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import ResearchView from "../src/views/ResearchView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
 import { backendMode } from "../src/composables/backendMode"
+import { invalidateModels } from "../src/composables/models"
 import { flushPromises } from "@vue/test-utils"
 import { defineComponent, h, KeepAlive, ref } from "vue"
-import { createResearchJob, listJobs, pollResearchResult, waitForResearch } from "../src/api/sidecar"
+import { createResearchJob, listJobs, listModels, pollResearchResult, waitForResearch } from "../src/api/sidecar"
 
 vi.mock("../src/api/sidecar", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/api/sidecar")>()),
   listJobs: vi.fn(),
+  listModels: vi.fn(),
   pollResearchResult: vi.fn(),
   createResearchJob: vi.fn(),
   waitForResearch: vi.fn(),
@@ -79,6 +81,9 @@ beforeEach(() => {
   backendMode.value = "ollama"
   vi.clearAllMocks()
   vi.mocked(listJobs).mockResolvedValue([])
+  vi.mocked(listModels).mockResolvedValue({
+    models: [{ id: "llama3.2", provider: "ollama", name: "Ollama · llama3.2", default: true }],
+  })
 })
 
 afterEach(() => {
@@ -329,5 +334,49 @@ it("replaces the running summary with the Tauri failure reason", async () => {
   await ask(wrapper, "A failed question")
   expect(wrapper.get("aside li button").text()).toContain("Research failed: Ollama unavailable")
   expect(wrapper.text()).not.toContain("Research underway")
+  wrapper.unmount()
+})
+
+it("renders ModelDriftBanner on advisory, refreshes on focus, and submits chosen model", async () => {
+  invalidateModels()
+  vi.mocked(listModels)
+    .mockResolvedValueOnce({
+      models: [{ id: "llama3.2:latest", provider: "ollama", name: "llama3.2:latest", default: true }],
+      advisory: {
+        kind: "outdated_or_small",
+        message: "Pull qwen3:8b for stronger legal reasoning.",
+        pull_command: "ollama pull qwen3:8b",
+      },
+    })
+    .mockResolvedValueOnce({
+      models: [
+        { id: "llama3.2:latest", provider: "ollama", name: "llama3.2:latest", default: false },
+        { id: "qwen3:8b", provider: "ollama", name: "qwen3:8b", default: true },
+      ],
+      advisory: { kind: "none", message: "", pull_command: "" },
+    })
+  vi.mocked(createResearchJob).mockResolvedValue({ report_id: "job-m1", status: "queued" } as never)
+  vi.mocked(waitForResearch).mockResolvedValue({ report_id: "job-m1", status: "completed", result: "Answer.", sources: [] } as never)
+
+  const wrapper = mountResearch()
+  await flushPromises()
+
+  expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(true)
+  expect(wrapper.get('[data-testid="model-drift-command"]').text()).toBe("ollama pull qwen3:8b")
+
+  // Simulate user pulling qwen3:8b in terminal and returning focus to Rumble.
+  window.dispatchEvent(new Event("focus"))
+  await flushPromises()
+
+  expect(listModels).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(false)
+
+  await wrapper.get('[data-testid="model-selector-select"]').setValue("qwen3:8b")
+  await ask(wrapper, "What is the limitation period?")
+
+  expect(createResearchJob).toHaveBeenCalledWith({
+    question: "What is the limitation period?",
+    model: "qwen3:8b",
+  })
   wrapper.unmount()
 })

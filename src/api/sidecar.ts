@@ -11,6 +11,8 @@ import type { JobCreatedResponse } from "./models/jobCreatedResponse";
 import type { JobListResponse } from "./models/jobListResponse";
 import type { JobResponse } from "./models/jobResponse";
 import type { JobResultResponse } from "./models/jobResultResponse";
+import type { ModelAdvisory } from "./models/modelAdvisory";
+import type { RecommendedModelInfo } from "./models/recommendedModelInfo";
 import type { ResearchRequest } from "./models/researchRequest";
 import type { ResearchResponse } from "./models/researchResponse";
 import type { ResearchResultResponse } from "./models/researchResultResponse";
@@ -147,8 +149,12 @@ export async function clarify(
   });
 }
 
+export type TranslateJobRequest = TranslateRequest & {
+  model?: string;
+};
+
 export async function translate(
-  payload: TranslateRequest,
+  payload: TranslateJobRequest,
 ): Promise<TranslateResponse> {
   return apiClient<TranslateResponse>("/translate", {
     method: "POST",
@@ -169,8 +175,12 @@ export async function createDraftJob(
   });
 }
 
+export type ReviewJobRequest = ReviewRequest & {
+  model?: string;
+};
+
 export async function createReviewJob(
-  payload: ReviewRequest,
+  payload: ReviewJobRequest,
 ): Promise<JobCreatedResponse> {
   return apiClient<JobCreatedResponse>("/review", {
     method: "POST",
@@ -333,6 +343,8 @@ export type ReadyResponse = {
 export type ModelsResponse = {
   models: { id: string; provider: string; name: string; default: boolean }[];
   error?: string | null;
+  recommended?: RecommendedModelInfo[] | null;
+  advisory?: ModelAdvisory | null;
 };
 
 export async function health(): Promise<HealthResponse> {

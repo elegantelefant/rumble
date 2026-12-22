@@ -7,6 +7,8 @@ import { createResearchJob, listJobs, pollResearchResult, waitForResearch } from
 import type { JobResponse } from "../api/models/jobResponse";
 import { useModels } from "../composables/models";
 import { useToast } from "../composables/toast";
+import ModelDriftBanner from "../components/ModelDriftBanner.vue";
+import ModelSelector from "../components/ModelSelector.vue";
 import type { ChatMessage } from "../types/chat";
 import { generateId, formatTimestamp } from "../utils/ids";
 
@@ -37,19 +39,21 @@ async function openExternal(url: string) {
   }
 }
 
-const { models: modelInventory, loadModels } = useModels();
+const { availableModels, loadModels } = useModels();
 
 const threads = ref<ResearchThread[]>([]);
 
 const sampleThreadIds = new Set(threads.value.map((thread) => thread.id));
 
 const activeThreadId = ref(threads.value[0]?.id ?? null);
-const selectedModel = ref(modelInventory.value.find((m) => m.available)?.id ?? "");
+const selectedModel = ref("");
 
 // Models load asynchronously from the sidecar; pick a default once they arrive.
-watch(modelInventory, (list) => {
-  if (!selectedModel.value || !list.some((m) => m.id === selectedModel.value)) {
-    selectedModel.value = list.find((m) => m.available)?.id ?? "";
+watch(availableModels, (list) => {
+  if (!list.length) {
+    selectedModel.value = "";
+  } else if (!selectedModel.value || !list.some((m) => m.id === selectedModel.value)) {
+    selectedModel.value = list[0].id;
   }
 }, { immediate: true });
 
@@ -177,7 +181,7 @@ function startNewThread() {
     createdAt: new Date().toISOString(),
     lastUpdated: new Date().toISOString(),
     summary: "No findings yet. Submit a question to begin the research pass.",
-    model: selectedModel.value || "elefant-local",
+    model: selectedModel.value,
     isResearching: false,
     jobIds: [],
     messages: [
@@ -297,6 +301,8 @@ const workflowNotes = [
       </button>
     </header>
 
+    <ModelDriftBanner />
+
     <section v-if="showApiDocs" class="card space-y-3 text-xs text-[var(--primary-600)]">
       <header class="flex items-center justify-between">
         <h2 class="text-sm font-semibold text-[var(--primary-800)]">Backend expectations</h2>
@@ -377,20 +383,12 @@ const workflowNotes = [
       <section class="card flex h-full flex-col space-y-5">
         <header class="space-y-3">
           <div class="flex flex-wrap items-center gap-3">
-            <label class="text-sm font-medium text-[var(--primary-700)]">
-              Model
-              <select class="input mt-1" v-model="selectedModel">
-                <option value="" disabled>Select a model (configure in Settings)</option>
-                <option
-                  v-for="option in modelInventory"
-                  :key="option.id"
-                  :value="option.id"
-                  :disabled="!option.available"
-                >
-                  {{ option.label }} · {{ option.provider }} {{ option.available ? "" : "(add API key)" }}
-                </option>
-              </select>
-            </label>
+            <ModelSelector
+              v-model="selectedModel"
+              :refresh-on-focus="true"
+              label="Model"
+              placeholder="Select a model (configure in Settings)"
+            />
             <span v-if="IS_DEV_BUILD" class="text-xs text-[var(--primary-500)]">
               Hosted models unlock after you store provider API keys in Settings.
             </span>

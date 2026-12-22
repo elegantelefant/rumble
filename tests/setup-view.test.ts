@@ -1,6 +1,7 @@
 // ABOUTME: Tests for SetupView.vue's readiness messaging.
 // ABOUTME: Covers the sidecar's /ready reason, the no-model path, and Rumble's own service starting or failing.
 
+import { readFileSync } from "node:fs"
 import { flushPromises, mount } from "@vue/test-utils"
 import { vi } from "vitest"
 import { defineComponent } from "vue"
@@ -12,6 +13,7 @@ import DocumentReviewView from "../src/views/DocumentReviewView.vue"
 import sampleNda from "../src/assets/sample-nda.txt?raw"
 import { setupVerified } from "../src/router"
 import { TOAST_KEY } from "../src/composables/toast"
+import { invalidateModels } from "../src/composables/models"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => "ollama"),
@@ -41,6 +43,7 @@ vi.mock("../src/api/sidecar", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  invalidateModels()
   vi.mocked(health).mockResolvedValue({ status: "ok", mode: "ollama" })
   vi.mocked(sidecarStatus).mockResolvedValue({ state: "running", error: null })
 })
@@ -59,7 +62,7 @@ describe("SetupView", () => {
   it("queues the bundled sample NDA review when the ready-state button is clicked", async () => {
     setupVerified.value = false
     vi.mocked(ready).mockResolvedValue({ status: "ready", mode: "ollama" })
-    vi.mocked(listModels).mockResolvedValue({ models: [{ id: "llama3.2", name: "llama3.2" }] })
+    vi.mocked(listModels).mockResolvedValue({ models: [{ id: "qwen3:8b", provider: "ollama", name: "qwen3:8b", default: true }] })
     vi.mocked(extractDocument).mockImplementation(async (file) => file.text())
     vi.mocked(createReviewJob).mockResolvedValue({ job_id: "sample-job" } as never)
     // Keep the real initial-review path pending after its job has been queued.
@@ -93,6 +96,7 @@ describe("SetupView", () => {
         text: sampleNda,
         instructions: undefined,
         context: { review_session: expect.objectContaining({ name: "Sample NDA (fictional parties).txt", isSample: true }) },
+        model: "qwen3:8b",
       })
       expect(extractDocument).toHaveBeenCalledTimes(1)
       expect(sampleNda).toContain("MUTUAL NON-DISCLOSURE AGREEMENT")
@@ -308,7 +312,14 @@ it("makes ollama.com clickable via opener and copies the pull command", async ()
   const copyBtn = noModels.findAll("button").find((b) => b.text() === "Copy")!
   await copyBtn.trigger("click")
   await flushPromises()
-  expect(writeText).toHaveBeenCalledWith("ollama pull llama3.2")
+  expect(writeText).toHaveBeenCalledWith("ollama pull qwen3:8b")
   expect(copyBtn.text()).toBe("Copied")
+  expect(noModels.text()).toContain("qwen3:8b")
+  expect(noModels.text()).toContain("32 GB+")
+  expect(noModels.text()).toContain("gemma3:12b")
+  expect(noModels.text()).toContain("gpt-oss:20b")
+  expect(noModels.text()).toContain("qwen3:32b")
+  expect(noModels.text()).not.toContain("llama3.2")
+  expect(readFileSync("src/views/SetupView.vue", "utf8")).not.toContain("\u2014")
   noModels.unmount()
 })
