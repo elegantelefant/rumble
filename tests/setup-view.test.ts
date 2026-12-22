@@ -5,6 +5,7 @@ import { flushPromises, mount } from "@vue/test-utils"
 import { vi } from "vitest"
 import { defineComponent } from "vue"
 import { createMemoryHistory, createRouter, routerKey } from "vue-router"
+import { openUrl } from "@tauri-apps/plugin-opener"
 import { createReviewJob, extractDocument, health, listModels, ready, sidecarStatus, waitForJob } from "../src/api/sidecar"
 import SetupView from "../src/views/SetupView.vue"
 import DocumentReviewView from "../src/views/DocumentReviewView.vue"
@@ -14,6 +15,10 @@ import { TOAST_KEY } from "../src/composables/toast"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => "ollama"),
+}))
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn(),
 }))
 
 vi.mock("../src/router", () => ({
@@ -91,7 +96,7 @@ describe("SetupView", () => {
       })
       expect(extractDocument).toHaveBeenCalledTimes(1)
       expect(sampleNda).toContain("MUTUAL NON-DISCLOSURE AGREEMENT")
-      expect(wrapper.text()).toContain("Sample document — synthetic NDA with fictional parties.")
+      expect(wrapper.text()).toContain("Sample document: synthetic NDA with fictional parties.")
       expect(wrapper.text()).toContain("Review in progress")
     } finally {
       wrapper.unmount()
@@ -249,14 +254,61 @@ for (const failure of ["response", "rejection"] as const) {
   })
 }
 
-it("offers logs and status retry when the service failed", async () => {
+it("offers restart, logs, and settings recovery when the service failed", async () => {
+  const { invoke } = await import("@tauri-apps/api/core")
   vi.mocked(sidecarStatus).mockResolvedValueOnce({ state: "failed", error: "Service stopped" })
-  const wrapper = mountSetup()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/setup", component: SetupView },
+      { path: "/settings", component: { template: "<p>Settings</p>" } },
+    ],
+  })
+  await router.push("/setup")
+  const wrapper = mount(SetupView, { global: { plugins: [router] } })
   await flushPromises()
   expect(wrapper.text()).toContain("Service stopped")
   expect(wrapper.findAll("button").some((b) => b.text() === "Open logs folder")).toBe(true)
-  await wrapper.findAll("button").find((b) => b.text() === "Retry")!.trigger("click")
+  expect(wrapper.findAll("button").some((b) => b.text() === "Settings")).toBe(true)
+
+  await wrapper.findAll("button").find((b) => b.text() === "Restart local service")!.trigger("click")
   await flushPromises()
+  expect(invoke).toHaveBeenCalledWith("restart_sidecar")
   expect(sidecarStatus).toHaveBeenCalledTimes(2)
+
+  // Clicking Settings navigates to /settings so the user can open logs or reset data.
+  vi.mocked(sidecarStatus).mockResolvedValueOnce({ state: "failed", error: "Still failed" })
+  const wrapper2 = mount(SetupView, { global: { plugins: [router] } })
+  await flushPromises()
+  await wrapper2.findAll("button").find((b) => b.text() === "Settings")!.trigger("click")
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe("/settings")
   wrapper.unmount()
+  wrapper2.unmount()
+})
+
+it("makes ollama.com clickable via opener and copies the pull command", async () => {
+  vi.mocked(ready).mockResolvedValueOnce({ status: "not_ready", mode: "ollama" })
+  const wrapper = mountSetup()
+  await flushPromises()
+  const link = wrapper.get('a[href="https://ollama.com"]')
+  await link.trigger("click")
+  expect(openUrl).toHaveBeenCalledWith("https://ollama.com")
+  wrapper.unmount()
+
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+  vi.mocked(ready).mockResolvedValueOnce({
+    status: "not_ready",
+    mode: "ollama",
+    checks: { models: "none" },
+  })
+  const noModels = mountSetup()
+  await flushPromises()
+  const copyBtn = noModels.findAll("button").find((b) => b.text() === "Copy")!
+  await copyBtn.trigger("click")
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith("ollama pull llama3.2")
+  expect(copyBtn.text()).toBe("Copied")
+  noModels.unmount()
 })

@@ -229,7 +229,7 @@ const newSecret = reactive({
 });
 
 const workspaceStorage = reactive({
-  templatesPath: "~/Documents/LegalTemplates",
+  templatesPath: "",
 });
 
 const workspacePath = ref("");
@@ -371,9 +371,9 @@ async function saveSettings() {
   if (!isLoaded.value) return;
   isSaving.value = true;
   try {
+    // templatesPath is persisted host-side only via pick_templates_folder.
     const aside = await invoke<string | null>("save_settings", {
       settings: {
-        workspace: { ...workspaceStorage },
         localConfig: { ...localConfig },
       },
     });
@@ -489,7 +489,7 @@ const selectedProviderDetails = computed(() =>
           <div class="grid gap-2 md:grid-cols-3">
             <label class="text-sm">Host<input v-model="localConfig.host" class="input" placeholder="http://127.0.0.1" /></label>
             <label class="text-sm">Port<input v-model="localConfig.port" class="input" placeholder="11434" /></label>
-            <label class="text-sm">Model (optional)<input v-model="localConfig.model" class="input" placeholder="elefant-legal-blend" /></label>
+            <label class="text-sm">Model (optional)<input v-model="localConfig.model" class="input" placeholder="llama3.2" /></label>
           </div>
         </fieldset>
 
@@ -570,14 +570,14 @@ const selectedProviderDetails = computed(() =>
           <h2 class="text-base font-semibold text-[var(--primary-800)]">Template library</h2>
           <p class="text-xs text-[var(--primary-500)]">
             Document Draft lists the .docx, .pdf, .txt and .md files in this folder beside its built-in templates.
-            To share templates with your team, choose a folder your firm syncs (OneDrive, SharePoint or Google Drive),
-            make it available offline, and save settings.
+            To share templates with your team, choose a folder your firm syncs (OneDrive, SharePoint or Google Drive)
+            and make it available offline.
           </p>
         </div>
         <label class="text-sm font-medium text-[var(--primary-700)]">
           Templates folder
           <div class="mt-1 flex gap-2">
-            <input v-model="workspaceStorage.templatesPath" class="input" />
+            <input v-model="workspaceStorage.templatesPath" class="input" readonly placeholder="No folder selected" />
             <button class="btn-secondary" type="button" @click="pickTemplatesFolder">Browse</button>
           </div>
         </label>

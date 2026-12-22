@@ -54,12 +54,45 @@ watch(activeJobId, () => {
   updateEditorFromJob(activeJob.value);
 }, { flush: "sync" });
 
+const pendingJob = ref<TranslationJob | null>(null);
+const copiedTranslation = ref(false);
+
 function activateJob(job: TranslationJob) {
   if (sourceText.value.trim() && sourceText.value !== job.inputText) {
-    if (!confirm("You have unsaved text. Load this history entry and discard changes?")) return;
+    pendingJob.value = job;
+    return;
   }
+  pendingJob.value = null;
   activeJobId.value = job.id;
   updateEditorFromJob(job);
+}
+
+function confirmLoadPendingJob() {
+  if (!pendingJob.value) return;
+  const job = pendingJob.value;
+  pendingJob.value = null;
+  activeJobId.value = job.id;
+  updateEditorFromJob(job);
+}
+
+function cancelLoadPendingJob() {
+  pendingJob.value = null;
+}
+
+async function copyTranslation() {
+  if (!translatedText.value.trim()) return;
+  try {
+    await navigator.clipboard.writeText(translatedText.value);
+    copiedTranslation.value = true;
+    setTimeout(() => {
+      copiedTranslation.value = false;
+    }, 2000);
+  } catch (error) {
+    toast.addToast(
+      `Could not copy translation: ${typeof error === "string" ? error : String(error)}`,
+      "error",
+    );
+  }
 }
 
 const translationDocs = computed(() =>
@@ -160,11 +193,11 @@ async function runTranslation() {
   }
 }
 
-const dashboardNotes = [
+const dashboardNotes = computed(() => [
   "History keeps translations per matter.",
-  "Hosted models require API keys saved in Settings.",
-  "Download bilingual outputs for external counsel review or certified translation requests.",
-];
+  ...(IS_DEV_BUILD ? ["Hosted models require API keys saved in Settings."] : []),
+  "Copy output text to share for external counsel review or certified requests.",
+]);
 </script>
 
 <template>
@@ -206,7 +239,23 @@ const dashboardNotes = [
           <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--primary-500)]">
             Translation history
           </h2>
-          <p class="text-xs text-[var(--primary-500)]">Resume or export prior jobs for consistency across matters.</p>
+          <p class="text-xs text-[var(--primary-500)]">Resume prior jobs for consistency across matters.</p>
+        </div>
+        <div
+          v-if="pendingJob"
+          role="alertdialog"
+          aria-label="Discard unsaved text confirmation"
+          class="space-y-2 rounded-lg border border-[var(--warning)] bg-[var(--primary-50)] p-3 text-xs text-[var(--primary-700)]"
+        >
+          <p>You have unsaved text. Load this history entry and discard changes?</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn-primary text-xs" @click="confirmLoadPendingJob">
+              Discard and load
+            </button>
+            <button type="button" class="btn-secondary text-xs" @click="cancelLoadPendingJob">
+              Cancel
+            </button>
+          </div>
         </div>
         <ul class="space-y-2">
           <li v-for="job in jobs" :key="job.id">
@@ -260,10 +309,20 @@ const dashboardNotes = [
               placeholder="Paste or type the passage you need translated..."
             />
           </label>
-          <label class="text-sm font-medium text-[var(--primary-700)]">
-            Translation
-            <textarea v-model="translatedText" class="input mt-1 h-64 resize-none" readonly />
-          </label>
+          <div class="text-sm font-medium text-[var(--primary-700)]">
+            <div class="flex items-center justify-between gap-2">
+              <label for="translation-output">Translation</label>
+              <button
+                type="button"
+                class="btn-secondary text-xs"
+                :disabled="!translatedText.trim()"
+                @click="copyTranslation"
+              >
+                {{ copiedTranslation ? "Copied" : "Copy translation" }}
+              </button>
+            </div>
+            <textarea id="translation-output" v-model="translatedText" class="input mt-1 h-64 resize-none" readonly />
+          </div>
         </div>
 
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">

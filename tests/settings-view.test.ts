@@ -58,22 +58,24 @@ describe("SettingsView templates folder picker", () => {
     return wrapper
   }
 
-  it("shows a picked path in the templates input", async () => {
+  it("shows a picked path in the readonly templates input", async () => {
     const wrapper = await browse(async () => "/firm/templates")
-    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("/firm/templates")
+    const input = wrapper.find("input")
+    expect(input.attributes("readonly")).toBeDefined()
+    expect((input.element as HTMLInputElement).value).toBe("/firm/templates")
     expect(mockAddToast).not.toHaveBeenCalled()
   })
 
   it("leaves the templates path unchanged when cancelled", async () => {
     const wrapper = await browse(async () => null)
-    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("~/Documents/LegalTemplates")
+    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
     expect(mockAddToast).not.toHaveBeenCalled()
   })
 
   it("shows a rejected string as an error toast", async () => {
     const wrapper = await browse(async () => { throw "folder picker unavailable" })
     expect(mockAddToast).toHaveBeenCalledWith("folder picker unavailable", "error")
-    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("~/Documents/LegalTemplates")
+    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
   })
 })
 
@@ -314,11 +316,11 @@ describe("SettingsView", () => {
       expect(inputByValue(wrapper, "llama3.2")).toBeDefined()
     })
 
-    it("keeps defaults for fields a partial file doesn't mention", async () => {
+    it("keeps defaults for fields a partial file doesn't mention and does not send workspace.templatesPath", async () => {
       mockCommands({ load_settings: () => saved, save_settings: () => null })
       const wrapper = await mountAndLoad()
       await submit(wrapper)
-      expect(savedPayload().workspace.templatesPath).toBe("/firm/templates")
+      expect(savedPayload()).not.toHaveProperty("workspace")
       expect(savedPayload().localConfig.host).toBe("http://127.0.0.1")
     })
 
@@ -355,7 +357,7 @@ describe("SettingsView", () => {
       expect(wrapper.text()).toContain("are kept in a database in the workspace path below.")
     })
 
-    it("does not send workspacePath to save_settings even when legacy settings contain it", async () => {
+    it("does not send workspacePath or templatesPath to save_settings even when legacy settings contain them", async () => {
       mockCommands({
         data_dir: () => "/actual/data",
         load_settings: () => ({ workspace: { ...saved.workspace, workspacePath: "/legacy/data" } }),
@@ -363,8 +365,7 @@ describe("SettingsView", () => {
       })
       const wrapper = await mountAndLoad()
       await submit(wrapper)
-      expect(savedPayload().workspace).not.toHaveProperty("workspacePath")
-      expect(savedPayload().workspace.templatesPath).toBe("/firm/templates")
+      expect(savedPayload()).not.toHaveProperty("workspace")
     })
 
     it("ignores saved values whose shape doesn't match the field", async () => {
@@ -376,8 +377,10 @@ describe("SettingsView", () => {
         save_settings: () => null,
       })
       const wrapper = await mountAndLoad()
+      await openTab(wrapper, "Templates")
+      expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
       await submit(wrapper)
-      expect(savedPayload().workspace.templatesPath).toBe("~/Documents/LegalTemplates")
+      expect(savedPayload()).not.toHaveProperty("workspace")
       expect(savedPayload().localConfig.port).toBe("11434")
     })
 
@@ -392,15 +395,19 @@ describe("SettingsView", () => {
       const wrapper = await mountAndLoad()
       await submit(wrapper)
       expect(savedPayload()).not.toHaveProperty("appearance")
-      expect(savedPayload().workspace).not.toHaveProperty("legacyFlag")
+      expect(savedPayload()).not.toHaveProperty("workspace")
     })
 
-    it("starts from defaults and no error on first run", async () => {
+    it("starts from defaults and no error on first run without writing a dead templatesPath", async () => {
       mockCommands({ load_settings: () => null, save_settings: () => null })
       const wrapper = await mountAndLoad()
+      await openTab(wrapper, "Templates")
+      expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
       await submit(wrapper)
       expect(mockAddToast).not.toHaveBeenCalledWith(expect.anything(), "error")
-      expect(savedPayload().workspace).toEqual({ templatesPath: "~/Documents/LegalTemplates" })
+      expect(savedPayload()).toEqual({
+        localConfig: { host: "http://127.0.0.1", port: "11434", model: "" },
+      })
     })
 
     it("keeps defaults and reports the error when saved settings can't be loaded", async () => {
@@ -411,7 +418,7 @@ describe("SettingsView", () => {
         "error",
       )
       await openTab(wrapper, "Templates")
-      expect(inputByValue(wrapper, "~/Documents/LegalTemplates")).toBeDefined()
+      expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
     })
 
     it("unlocks the form after a failed load", async () => {
@@ -433,9 +440,7 @@ describe("SettingsView", () => {
       mockCommands({ load_settings: () => saved, save_settings: () => null })
       const wrapper = await mountAndLoad()
       await submit(wrapper)
-      expect(savedPayload().workspace).toEqual({ templatesPath: "/firm/templates" })
-      expect(savedPayload().workspace).not.toHaveProperty("briefcases")
-      expect(savedPayload().workspace).not.toHaveProperty("attachableResources")
+      expect(savedPayload()).not.toHaveProperty("workspace")
     })
 
     it("disables saving until saved settings have loaded", async () => {
@@ -468,15 +473,14 @@ describe("SettingsView", () => {
       expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "save_settings")).toBe(false)
     })
 
-    it("saves active settings groups without dead appearanceSettings, including unsaved edits", async () => {
+    it("saves active settings groups without dead appearanceSettings or webview templatesPath", async () => {
       mockCommands({ load_settings: () => saved, save_settings: () => null })
       const wrapper = await mountAndLoad()
       await openTab(wrapper, "Templates")
-      await wrapper.find("input").setValue("/firm/updated-templates")
+      expect(wrapper.find("input").attributes("readonly")).toBeDefined()
       await submit(wrapper)
       const settings = savedPayload()
-      expect(Object.keys(settings).sort()).toEqual(["localConfig", "workspace"])
-      expect(settings.workspace).toEqual({ templatesPath: "/firm/updated-templates" })
+      expect(Object.keys(settings).sort()).toEqual(["localConfig"])
     })
 
     it("saves the loaded local runtime config", async () => {
@@ -861,7 +865,7 @@ it("offers and persists local runtime settings in a packaged build", async () =>
   expect(wrapper.text()).toContain("apply when Rumble next starts")
   await wrapper.get('input[placeholder="http://127.0.0.1"]').setValue("http://localhost")
   await wrapper.get('input[placeholder="11434"]').setValue("11435")
-  await wrapper.get('input[placeholder="elefant-legal-blend"]').setValue("llama3.2")
+  await wrapper.get('input[placeholder="llama3.2"]').setValue("llama3.2")
   await wrapper.get("form").trigger("submit")
   await vi.advanceTimersByTimeAsync(0)
   expect(invoke).toHaveBeenCalledWith("save_settings", {
@@ -883,7 +887,7 @@ it("wires persisted local config into sidecar startup and validates saves", asyn
 it("leaves an unchosen model blank and lets a saved model be cleared", async () => {
   const wrapper = mountSettings()
   await vi.advanceTimersByTimeAsync(0)
-  const model = wrapper.get('input[placeholder="elefant-legal-blend"]')
+  const model = wrapper.get('input[placeholder="llama3.2"]')
   expect((model.element as HTMLInputElement).value).toBe("")
   expect(wrapper.text()).toContain("Model (optional)")
   await wrapper.get("form").trigger("submit")
@@ -898,7 +902,7 @@ it("leaves an unchosen model blank and lets a saved model be cleared", async () 
   })
   const restored = mountSettings()
   await vi.advanceTimersByTimeAsync(0)
-  const savedModel = restored.get('input[placeholder="elefant-legal-blend"]')
+  const savedModel = restored.get('input[placeholder="llama3.2"]')
   expect((savedModel.element as HTMLInputElement).value).toBe("llama3.2")
   await savedModel.setValue("")
   await restored.get("form").trigger("submit")

@@ -48,12 +48,14 @@ describe("Research Assistant", function () {
     expect(textareas.length).to.be.greaterThan(0);
   });
 
-  it("hosted models show API key requirement", async function () {
+  // BYOK is not selectable in the built app, so Research hides the hosted-model API key prompt.
+  it("hides the hosted models API key prompt in the built app", async function () {
     const driver = getDriver();
     const page = await driver.findElement(By.css("main"));
     const text = await page.getText();
     await screenshot("research_api_key_notice");
-    expect(text).to.match(/api key/i);
+    expect(text).to.not.match(/hosted models unlock/i);
+    expect(text).to.not.match(/api key/i);
   });
 
   it("creating and selecting a thread activates its conversation", async function () {

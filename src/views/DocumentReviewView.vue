@@ -1,11 +1,11 @@
 <script setup lang="ts">
 defineOptions({ name: "DocumentReviewView" });
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import sampleNda from "../assets/sample-nda.txt?raw";
 import { backendRegistry } from "../modules/backend/backendClient";
 import { createChat, createReviewJob, extractDocument, getChat, listReviewSessions, seedContext, streamMessage, waitForJob } from "../api/sidecar";
-import type { ReviewFile } from "../api/sidecar";
+import type { ReviewFile, SavedReviewSession } from "../api/sidecar";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
 import type { ChatMessage } from "../types/chat";
@@ -43,6 +43,8 @@ type ReviewSession = {
   chatId: string | null;
   fileText: string;
   reviewJobId?: string;
+  hydrated?: boolean;
+  hydrating?: boolean;
   chatReady?: boolean;
   chatPending?: boolean;
   chatError?: string;
@@ -74,28 +76,76 @@ const activeSession = computed(() =>
 
 const activeMessages = computed(() => activeSession.value?.messages ?? []);
 
-onMounted(async () => {
+async function loadReviewSessions() {
+  const existingIdsAtStart = new Set(Object.keys(sessions.value));
+  let savedList: SavedReviewSession[];
   try {
-    for (const saved of await listReviewSessions()) {
-      // A late history response must keep uploads made while it was loading.
-      // Retries share a file id; the newest saved job wins.
-      if (sessions.value[saved.file.id]) continue;
-      sessions.value[saved.file.id] = {
-        file: saved.file,
-        messages: [],
-        summary: "",
-        reviewStatus: saved.status === "failed" ? "idle" : "running",
-        elapsedMs: 0,
-        chatId: saved.chat_id,
-        fileText: saved.text,
-      };
-      if (saved.status !== "failed") {
-        void queueInitialReview(saved.file, saved.text, saved.job_id);
-      }
-    }
+    savedList = await listReviewSessions();
   } catch (error) {
     console.error("Failed to load review history from sidecar:", error);
+    return;
   }
+  if (!Array.isArray(savedList)) return;
+
+  const savedByFileId = new Map<string, SavedReviewSession>();
+  for (const saved of savedList) {
+    // Retries share a file id; listReviewSessions returns newest first.
+    if (!savedByFileId.has(saved.file.id)) {
+      savedByFileId.set(saved.file.id, saved);
+    }
+  }
+
+  // Drop sessions whose sidecar records were removed (e.g. after Delete all local data),
+  // while keeping newly uploaded sessions added while this load was in flight.
+  for (const fileId of existingIdsAtStart) {
+    if (savedByFileId.has(fileId)) continue;
+    const existing = sessions.value[fileId];
+    if (!existing) continue;
+    const uploadingInFlight = existing.reviewStatus === "running" && !existing.reviewJobId;
+    if (!uploadingInFlight) {
+      delete sessions.value[fileId];
+      if (activeSessionId.value === fileId) {
+        activeSessionId.value = null;
+      }
+    }
+  }
+
+  for (const saved of savedByFileId.values()) {
+    // A late history response must keep uploads made while it was loading.
+    if (sessions.value[saved.file.id]) continue;
+    const isFailed = saved.status === "failed";
+    const isCompleted = saved.status === "completed";
+    sessions.value[saved.file.id] = {
+      file: saved.file,
+      messages: [],
+      summary: "",
+      reviewStatus: isFailed ? "idle" : isCompleted ? "ready" : "running",
+      elapsedMs: 0,
+      chatId: saved.chat_id,
+      fileText: saved.text,
+      reviewJobId: isFailed ? undefined : saved.job_id,
+      hydrated: !isCompleted,
+    };
+    // Avoid parallel re-polling bursts for completed reviews on mount:
+    // resume in-flight reviews immediately, and hydrate completed ones on demand.
+    if (!isFailed && !isCompleted) {
+      void queueInitialReview(saved.file, saved.text, saved.job_id);
+    }
+  }
+}
+
+// A kept-alive view runs both onMounted and onActivated on first mount; one load at a time.
+let sessionsLoad: Promise<void> | null = null;
+function reloadReviewSessions() {
+  sessionsLoad ??= loadReviewSessions().finally(() => {
+    sessionsLoad = null;
+  });
+}
+
+onMounted(reloadReviewSessions);
+onActivated(() => {
+  void loadBackendMode();
+  reloadReviewSessions();
 });
 
 function triggerFilePicker() {
@@ -134,6 +184,7 @@ async function registerFile(file: File, isSample = false) {
     messages: [],
     chatId: null,
     fileText,
+    hydrated: true,
   };
 
   customPrompt.value = "";
@@ -142,7 +193,22 @@ async function registerFile(file: File, isSample = false) {
 
 function handleFiles(files: FileList | null) {
   if (!files) return;
-  for (const file of Array.from(files).filter((f) => /\.(pdf|docx|txt)$/i.test(f.name))) {
+  const accepted: File[] = [];
+  const rejected: string[] = [];
+  for (const file of Array.from(files)) {
+    if (/\.(pdf|docx|txt)$/i.test(file.name)) {
+      accepted.push(file);
+    } else {
+      rejected.push(file.name);
+    }
+  }
+  if (rejected.length > 0) {
+    toasts.addToast(
+      `Unsupported file type (${rejected.join(", ")}). Please upload PDF, DOCX, or TXT files.`,
+      "error",
+    );
+  }
+  for (const file of accepted) {
     registerFile(file);
   }
 }
@@ -189,6 +255,13 @@ function openSession(id: string) {
   activeSessionId.value = id;
   const session = sessions.value[id];
   if (!session) return;
+  if (!session.hydrated && session.reviewJobId && !session.hydrating) {
+    session.hydrating = true;
+    void queueInitialReview(session.file, session.fileText, session.reviewJobId).finally(() => {
+      session.hydrating = false;
+    });
+    return;
+  }
   beginInitialReview(session);
 }
 
@@ -227,7 +300,7 @@ function formatReviewIssue(issue: ReviewIssue, index: number): string {
   // No markdown rendering here (plain-text <p>), so "**" would show up as
   // literal asterisks rather than bold -- the label alone, undecorated,
   // reads better than fake-bold markup that never renders as bold.
-  const lines = [`${index + 1}. ${issueKindLabel(issue.kind)} — ${message}`];
+  const lines = [`${index + 1}. ${issueKindLabel(issue.kind)} - ${message}`];
   if (issue.location) {
     lines.push(`   Location: ${issue.location}`);
   }
@@ -250,6 +323,7 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
 
     const session = sessions.value[file.id];
     if (!session) return;
+    session.reviewJobId = jobResponse.job_id;
 
     // 2. Poll until the job completes
     const result = await waitForJob("review", jobResponse.job_id, (ms) => {
@@ -258,7 +332,7 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
     session.elapsedMs = 0;
 
     if (result.status === "failed") {
-      throw new Error("Review failed — the AI could not process this document.");
+      throw new Error("Review failed: the AI could not process this document.");
     }
 
     // 3. Extract summary and issues from result. get_review_result now
@@ -292,6 +366,7 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
 
     session.reviewStatus = "ready";
     session.reviewJobId = jobResponse.job_id;
+    session.hydrated = true;
     if (!savedJobId) session.file.lastReviewedAt = new Date().toISOString();
     await prepareChat(session);
   } catch (error) {
@@ -521,8 +596,8 @@ const workflowSteps = [
             <li v-for="session in orderedSessions" :key="session.file.id">
               <button
                 type="button"
-                class="group flex w-full flex-col rounded-lg border border-[var(--primary-300)] bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
-                :class="activeSession?.file.id === session.file.id ? 'border-[var(--accent-500)] shadow-sm' : ''"
+                class="group flex w-full flex-col rounded-lg border bg-[var(--card)] px-3 py-2 text-left transition hover:border-[var(--accent-400)]"
+                :class="activeSession?.file.id === session.file.id ? 'border-[var(--accent-500)] shadow-sm' : 'border-[var(--primary-300)]'"
                 @click="openSession(session.file.id)"
               >
                 <div class="flex items-center justify-between">
@@ -583,7 +658,7 @@ const workflowSteps = [
                 {{ activeSession.file.name }}
               </h2>
               <p v-if="activeSession.file.isSample" class="text-sm text-[var(--primary-600)]">
-                Sample document — synthetic NDA with fictional parties.
+                Sample document: synthetic NDA with fictional parties.
               </p>
               <p class="text-xs text-[var(--primary-500)]">
                 {{ formatSize(activeSession.file.size) }} • Session since {{ new Date(activeSession.file.lastReviewedAt).toLocaleDateString() }}

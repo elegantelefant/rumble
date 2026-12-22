@@ -55,6 +55,15 @@ describe("router readiness guard", () => {
 
     expect(navigationError.value).toBeNull()
   })
+
+  it("allows navigating to /settings even when the sidecar is down", async () => {
+    vi.mocked(ready).mockRejectedValue("sidecar not running")
+
+    await router.push("/settings")
+
+    expect(router.currentRoute.value.path).toBe("/settings")
+    expect(ready).not.toHaveBeenCalled()
+  })
 })
 
 describe("removed dead routes", () => {

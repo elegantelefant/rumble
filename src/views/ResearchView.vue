@@ -227,7 +227,7 @@ async function submitPrompt() {
     const result = await waitForResearch(job.report_id);
 
     if (result.status === "failed") {
-      throw new Error("Research failed — the AI could not process this query.");
+      throw new Error("Research failed: the AI could not process this query.");
     }
 
     const answer = result.result ?? "No findings returned.";
@@ -284,7 +284,7 @@ const workflowNotes = [
     <header class="flex flex-col gap-2">
       <h1 class="h1">Research Assistant</h1>
       <p class="body-muted">
-        Draft research outlines and issue framing with your selected model. Responses are AI-generated without live legal database access — verify authorities independently.
+        Draft research outlines and issue framing with your selected model. Responses are AI-generated without live legal database access; verify authorities independently.
         Need live legal verification?
         <a
           :href="ELEFANT_URL"
@@ -391,7 +391,7 @@ const workflowNotes = [
                 </option>
               </select>
             </label>
-            <span class="text-xs text-[var(--primary-500)]">
+            <span v-if="IS_DEV_BUILD" class="text-xs text-[var(--primary-500)]">
               Hosted models unlock after you store provider API keys in Settings.
             </span>
           </div>
@@ -422,7 +422,7 @@ const workflowNotes = [
               <span>{{ message.role === "user" ? "You" : "Research agent" }}</span>
               <span>{{ message.timestamp }}</span>
             </div>
-            <p class="text-sm">{{ message.content }}</p>
+            <p class="whitespace-pre-line text-sm">{{ message.content }}</p>
             <div v-if="message.citations?.length" class="mt-2 flex flex-wrap gap-2 text-[0.65rem]">
               <span v-for="cite in message.citations" :key="cite" class="chip">
                 {{ cite }}

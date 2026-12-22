@@ -522,7 +522,7 @@ test.describe("8. Settings", () => {
     await page.getByRole("combobox", { name: "Provider" }).selectOption("elefant-local");
     await expect(page.getByPlaceholder("http://127.0.0.1")).toBeVisible();
     await expect(page.getByPlaceholder("11434")).toBeVisible();
-    await expect(page.getByPlaceholder("elefant-legal-blend")).toBeVisible();
+    await expect(page.getByPlaceholder("llama3.2")).toBeVisible();
     await page.screenshot({ path: S("08e-settings-ollama-config"), fullPage: true });
   });
 

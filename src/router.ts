@@ -28,7 +28,7 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
-  const isPublic = to.path === "/setup";
+  const isPublic = to.path === "/setup" || to.path === "/settings";
 
   // On first navigation to an app page, check Ollama readiness
   const inTauri = "__TAURI_INTERNALS__" in window;

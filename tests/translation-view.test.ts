@@ -132,10 +132,63 @@ describe("TranslationView", () => {
     expect(wrapper.text()).toContain("API surface")
   })
 
-  it("hides the API surface toggle in a packaged build", () => {
+  it("hides the API surface toggle and hosted-models note in a packaged build", () => {
     vi.stubEnv("DEV", false)
     const wrapper = mountTranslation()
     expect(wrapper.text()).not.toContain("API surface")
+    expect(wrapper.text()).not.toContain("Hosted models require API keys")
+  })
+
+  it("does not claim bilingual downloads and lets users copy the translation", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    vi.mocked(translate).mockResolvedValue({ translated_text: "Le contrat est valide." } as never)
+    const wrapper = mountTranslation()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain("Download bilingual outputs")
+    const copyBtn = wrapper.findAll("button").find((b) => b.text() === "Copy translation")!
+    expect(copyBtn.attributes("disabled")).toBeDefined()
+
+    await wrapper.findAll("textarea")[0].setValue("The contract is valid.")
+    await wrapper.findAll("button").find((b) => b.text() === "Translate")!.trigger("click")
+    await flushPromises()
+
+    expect(copyBtn.attributes("disabled")).toBeUndefined()
+    await copyBtn.trigger("click")
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith("Le contrat est valide.")
+    expect(copyBtn.text()).toBe("Copied")
+  })
+
+  it("uses an in-app confirmation banner instead of window.confirm when switching with unsaved text", async () => {
+    const nativeConfirm = vi.fn()
+    vi.stubGlobal("confirm", nativeConfirm)
+    vi.mocked(listJobs).mockResolvedValue([
+      { id: "job-t1", type: "translate", status: "completed", query: "Saved text.", created_at: "2026-12-08T09:00:00+00:00" },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({ id: "job-t1", status: "completed", result: { translated_text: "Texto guardado." } } as never)
+    const wrapper = mountTranslation()
+    await flushPromises()
+
+    const [source, output] = wrapper.findAll("textarea")
+    await source.setValue("Unsaved draft edits")
+    await wrapper.findAll("aside li button")[0].trigger("click")
+
+    expect(nativeConfirm).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
+
+    // Cancel preserves unsaved text.
+    await wrapper.findAll("button").find((b) => b.text() === "Cancel")!.trigger("click")
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect((source.element as HTMLTextAreaElement).value).toBe("Unsaved draft edits")
+
+    // Confirm loads the history entry.
+    await wrapper.findAll("aside li button")[0].trigger("click")
+    await wrapper.findAll("button").find((b) => b.text() === "Discard and load")!.trigger("click")
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect((source.element as HTMLTextAreaElement).value).toBe("Saved text.")
+    expect((output.element as HTMLTextAreaElement).value).toBe("Texto guardado.")
   })
 
   it("renders translation notes", () => {

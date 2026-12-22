@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineOptions({ name: "DocumentDraftView" });
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { createDraftJob, getJobResult, listJobs, waitForJob } from "../api/sidecar";
 import type { JobResponse } from "../api/models/jobResponse";
@@ -66,12 +66,27 @@ const templates = computed<TemplateOption[]>(() => [
   ...folderTemplateNames.value.map((fileName) => ({ id: `folder:${fileName}`, name: fileName.replace(/\.[^.]+$/, ""), fileName })),
 ]);
 
-onMounted(async () => {
+async function loadFolderTemplates() {
   try {
     folderTemplateNames.value = await invoke<string[]>("list_templates");
+    folderNotice.value = "";
   } catch (error) {
     folderNotice.value = typeof error === "string" ? error : String(error);
   }
+}
+
+let templatesLoad: Promise<void> | null = null;
+function reloadFolderTemplates() {
+  templatesLoad ??= loadFolderTemplates().finally(() => {
+    templatesLoad = null;
+  });
+}
+
+onMounted(reloadFolderTemplates);
+onActivated(() => {
+  void loadBackendMode();
+  reloadFolderTemplates();
+  reloadDraftHistory();
 });
 
 const selectedTemplate = ref("employment");
@@ -94,7 +109,13 @@ async function loadDraftHistory() {
     console.error("Failed to load draft history from sidecar:", error);
   }
 }
-onMounted(loadDraftHistory);
+let draftHistoryLoad: Promise<void> | null = null;
+function reloadDraftHistory() {
+  draftHistoryLoad ??= loadDraftHistory().finally(() => {
+    draftHistoryLoad = null;
+  });
+}
+onMounted(reloadDraftHistory);
 
 function draftTitle(job: JobResponse): string {
   return (job.query ?? "").split("\n")[0].replace(/:$/, "").trim() || "Draft";
@@ -210,7 +231,7 @@ async function generateDraft() {
     });
 
     if (result.status === "failed") {
-      throw new Error("Draft generation failed — the AI could not produce a draft.");
+      throw new Error("Draft generation failed: the AI could not produce a draft.");
     }
 
     showDraft(result);

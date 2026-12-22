@@ -2,6 +2,7 @@
 // ABOUTME: Upload seeds context with no model call; partial text renders while the stream is open.
 
 import { mount, flushPromises } from "@vue/test-utils"
+import { defineComponent, h, KeepAlive, ref } from "vue"
 import { invoke } from "@tauri-apps/api/core"
 import DocumentReviewView from "../src/views/DocumentReviewView.vue"
 import { TOAST_KEY } from "../src/composables/toast"
@@ -138,7 +139,7 @@ describe("DocumentReviewView saved sessions", () => {
     expect(wrapper.text()).toContain("Can I terminate early?")
     expect(wrapper.text()).toContain("With 30 days notice.")
     expect(wrapper.text()).toContain("1.2 KB")
-    expect(wrapper.text()).toContain("Sample document — synthetic NDA with fictional parties.")
+    expect(wrapper.text()).toContain("Sample document: synthetic NDA with fictional parties.")
     expect(wrapper.text()).toContain("Initial review complete")
     expect(wrapper.text()).not.toContain(savedSession.text)
     expect(createReviewJob).not.toHaveBeenCalled()
@@ -197,6 +198,57 @@ describe("DocumentReviewView saved sessions", () => {
     expect(waitForJob).not.toHaveBeenCalledWith("review", "older-retry", expect.any(Function))
     // Hydration must keep the uploaded document selected.
     expect(wrapper.find("#document-question").exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it("does not fire parallel re-polling bursts for completed saved reviews on mount", async () => {
+    vi.mocked(listReviewSessions).mockResolvedValue([
+      savedSession,
+      { ...savedSession, job_id: "saved-job-2", file: { ...savedSession.file, id: "saved-file-2", name: "second.pdf" } },
+    ])
+    const wrapper = mountReview()
+    await flushPromises()
+    expect(waitForJob).not.toHaveBeenCalled()
+    expect(getChat).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain("saved-contract.pdf")
+    expect(wrapper.text()).toContain("second.pdf")
+    wrapper.unmount()
+  })
+
+  it("drops deleted sessions and confidential messages on KeepAlive reactivation after Delete all local data", async () => {
+    vi.mocked(listReviewSessions).mockResolvedValue([savedSession])
+    vi.mocked(waitForJob).mockResolvedValue({
+      status: "completed",
+      result: { summary: "Confidential merger findings.", issues: [] },
+    } as never)
+    vi.mocked(getChat).mockResolvedValue({
+      id: "saved-chat",
+      title: "saved-contract.pdf",
+      created_at: savedSession.file.lastReviewedAt,
+      messages: [
+        { id: "q", chat_id: "saved-chat", role: "user", content: "Confidential client question", created_at: savedSession.file.lastReviewedAt },
+      ],
+    })
+    const shown = ref(true)
+    const Elsewhere = defineComponent({ render: () => h("p", "Settings") })
+    const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [shown.value ? h(DocumentReviewView) : h(Elsewhere)]) })
+    const wrapper = mount(Host, { global: { provide: { [TOAST_KEY as symbol]: { addToast: vi.fn() } } } })
+    await flushPromises()
+    await wrapper.findAll("button").find((b) => b.text().includes("saved-contract.pdf"))!.trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("Confidential merger findings.")
+    expect(wrapper.text()).toContain("Confidential client question")
+
+    // Simulate navigating to Settings -> Delete all local data -> returning to Document Review.
+    shown.value = false
+    await flushPromises()
+    vi.mocked(listReviewSessions).mockResolvedValue([])
+    shown.value = true
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain("saved-contract.pdf")
+    expect(wrapper.text()).not.toContain("Confidential merger findings.")
+    expect(wrapper.text()).not.toContain("Confidential client question")
     wrapper.unmount()
   })
 
