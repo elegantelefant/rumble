@@ -42,6 +42,10 @@ type ReviewSession = {
   elapsedMs: number;
   chatId: string | null;
   fileText: string;
+  reviewJobId?: string;
+  chatReady?: boolean;
+  chatPending?: boolean;
+  chatError?: string;
 };
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -286,13 +290,44 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
       });
     }
 
+    session.reviewStatus = "ready";
+    session.reviewJobId = jobResponse.job_id;
+    if (!savedJobId) session.file.lastReviewedAt = new Date().toISOString();
+    await prepareChat(session);
+  } catch (error) {
+    console.error(error);
+    const session = sessions.value[file.id];
+    if (session) {
+      session.reviewStatus = "idle";
+      session.messages.push({
+        id: generateId(),
+        role: "assistant",
+        content: "Initial review failed. Select this session again to retry.",
+        timestamp: formatTimestamp(),
+      });
+    }
+    const reason = typeof error === "string" ? error : error instanceof Error ? error.message : "Please try again.";
+    toasts.addToast(`Failed to start initial review: ${reason}`, "error");
+  } finally {
+    const session = sessions.value[file.id];
+    if (session) session.elapsedMs = 0;
+    syncingCount.value--;
+  }
+}
+
+// Chat availability is independent of the completed review. Retry only this step.
+async function prepareChat(session: ReviewSession) {
+  if (session.chatPending || session.chatReady) return;
+  session.chatPending = true;
+  session.chatError = "";
+  try {
     // 4. Create a chat session for follow-up questions
     const chat = session.chatId ? await getChat(session.chatId) : null;
-    session.chatId = chat?.id ?? (await createChat(file.name, jobResponse.job_id)).id;
+    session.chatId = chat?.id ?? (await createChat(session.file.name, session.reviewJobId)).id;
 
     // Seed the chat with the document context so follow-ups have context,
     // without a second model call over the whole document
-    const context = `I've uploaded a document called "${file.name}". Here is the text:\n\n${fileText}\n\nThe initial review summary is:\n${summary}`;
+    const context = `I've uploaded a document called "${session.file.name}". Here is the text:\n\n${session.fileText}\n\nThe initial review summary is:\n${session.summary}`;
     if (!chat?.messages.length) {
       await seedContext(session.chatId, context);
     } else {
@@ -307,25 +342,13 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
       })));
     }
 
-    session.reviewStatus = "ready";
-    if (!savedJobId) session.file.lastReviewedAt = new Date().toISOString();
+    session.chatReady = true;
   } catch (error) {
-    console.error(error);
-    const session = sessions.value[file.id];
-    if (session) {
-      session.reviewStatus = "idle";
-      session.messages.push({
-        id: generateId(),
-        role: "assistant",
-        content: "Initial review failed. Select this session again to retry.",
-        timestamp: formatTimestamp(),
-      });
-    }
-    toasts.addToast("Failed to start initial review. Please try again.", "error");
+    const reason = typeof error === "string" ? error : error instanceof Error ? error.message : "Chat setup failed.";
+    session.chatError = `Review complete. Follow-up chat is unavailable: ${reason}`;
+    toasts.addToast(session.chatError, "error");
   } finally {
-    const session = sessions.value[file.id];
-    if (session) session.elapsedMs = 0;
-    syncingCount.value--;
+    session.chatPending = false;
   }
 }
 
@@ -333,8 +356,8 @@ async function askQuestion() {
   const session = activeSession.value;
   if (!session || !question.value.trim() || isSending.value) return;
 
-  if (!session.chatId) {
-    toasts.addToast("No chat session — please re-upload the document.", "error");
+  if (!session.chatId || !session.chatReady) {
+    toasts.addToast("Follow-up chat is unavailable. Retry chat to continue.", "error");
     return;
   }
 
@@ -373,7 +396,8 @@ async function askQuestion() {
     // Remove the dangling assistant placeholder and user message
     session.messages.pop();
     session.messages.pop();
-    toasts.addToast("Failed to get a response. Please try again.", "error");
+    const reason = typeof error === "string" ? error : error instanceof Error ? error.message : "Please try again.";
+    toasts.addToast(`Failed to get a response: ${reason}`, "error");
   } finally {
     sendingCount.value--;
   }
@@ -618,6 +642,11 @@ const workflowSteps = [
             </div>
           </div>
 
+          <div v-if="activeSession.chatError" role="alert" class="space-y-2">
+            <p>{{ activeSession.chatError }}</p>
+            <button type="button" class="btn-secondary" :disabled="activeSession.chatPending" @click="prepareChat(activeSession)">Retry chat</button>
+          </div>
+
           <form class="flex gap-2" @submit.prevent="askQuestion">
             <label class="sr-only" for="document-question">Ask a follow-up</label>
             <input
@@ -626,7 +655,7 @@ const workflowSteps = [
               class="input flex-1"
               placeholder="Ask about obligations, timelines, or definitions..."
             />
-            <button type="submit" class="btn-primary" :disabled="isSending">Send</button>
+            <button type="submit" class="btn-primary" :disabled="isSending || !activeSession.chatReady">Send</button>
           </form>
         </div>
 

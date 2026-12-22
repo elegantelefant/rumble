@@ -271,11 +271,18 @@ export async function waitForJob(
 ): Promise<JobResultResponse> {
   try {
     const startedAt = Date.now();
+    let failures = 0;
     for (let i = 0; i < MAX_POLL_ATTEMPTS; i++) {
       onElapsed?.(Date.now() - startedAt);
-      const result = await pollJobResult(type, jobId);
-      if (result.status === "completed" || result.status === "failed") {
-        return result;
+      try {
+        const result = await pollJobResult(type, jobId);
+        failures = 0;
+        if (result.status === "completed" || result.status === "failed") return result;
+      } catch (error) {
+        // A brief IPC/transport interruption must not abandon a running job.
+        if (++failures >= 3) {
+          throw error instanceof Error ? error : new Error(typeof error === "string" ? error : String(error));
+        }
       }
       await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }

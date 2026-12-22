@@ -13,6 +13,7 @@ import { generateId, formatTimestamp } from "../utils/ids";
 type ResearchThread = {
   id: string;
   title: string;
+  prompt: string;
   status: "draft" | "running" | "complete";
   createdAt: string;
   lastUpdated: string;
@@ -43,7 +44,6 @@ const threads = ref<ResearchThread[]>([]);
 const sampleThreadIds = new Set(threads.value.map((thread) => thread.id));
 
 const activeThreadId = ref(threads.value[0]?.id ?? null);
-const prompt = ref("");
 const selectedModel = ref(modelInventory.value.find((m) => m.available)?.id ?? "");
 
 // Models load asynchronously from the sidecar; pick a default once they arrive.
@@ -57,6 +57,7 @@ async function restoredThread(job: JobResponse): Promise<ResearchThread> {
   const question = job.query ?? "Research question";
   const thread: ResearchThread = {
     id: job.id,
+    prompt: "",
     title: question.length > 80 ? `${question.slice(0, 80)}...` : question,
     status: job.status === "completed" ? "complete" : job.status === "failed" ? "draft" : "running",
     createdAt: job.created_at,
@@ -149,14 +150,29 @@ const activeThread = computed(() =>
   activeThreadId.value ? threads.value.find((thread) => thread.id === activeThreadId.value) ?? null : null,
 );
 
+const prompt = computed({
+  get: () => activeThread.value?.prompt ?? "",
+  set: (value: string) => {
+    if (!activeThread.value) startNewThread();
+    activeThread.value!.prompt = value;
+  },
+});
+
 const messages = computed(() => activeThread.value?.messages ?? []);
 
 // Model defaults to first available; no runtime re-check needed
 
 function startNewThread() {
+  const blank = threads.value.find((thread) => !thread.isResearching && !thread.prompt.trim()
+    && !thread.messages.some((message) => message.role === "user"));
+  if (blank) {
+    activeThreadId.value = blank.id;
+    return;
+  }
   const newThread: ResearchThread = {
     id: generateId(),
     title: "Untitled research thread",
+    prompt: "",
     status: "draft",
     createdAt: new Date().toISOString(),
     lastUpdated: new Date().toISOString(),
@@ -230,9 +246,10 @@ async function submitPrompt() {
     thread.summary = answer.slice(0, 180) + (answer.length > 180 ? "..." : "");
   } catch (error) {
     console.error(error);
-    const msg = error instanceof Error ? error.message : "Research request failed.";
+    const msg = typeof error === "string" ? error : error instanceof Error ? error.message : "Research request failed.";
     toasts.addToast(msg, "error");
     thread.status = "draft";
+    thread.summary = `Research failed: ${msg}`;
   } finally {
     thread.lastUpdated = new Date().toISOString();
     thread.isResearching = false;

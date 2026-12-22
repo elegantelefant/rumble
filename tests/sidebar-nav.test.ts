@@ -142,3 +142,43 @@ describe("SidebarNav confidentiality notice", () => {
     expect(wrapper.text()).toContain("Your data stays on this device.")
   })
 })
+
+it("makes only the closed mobile drawer inert and closes it with Escape", async () => {
+  let resize!: (event: { matches: boolean }) => void
+  const remove = vi.fn()
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: (_: string, callback: typeof resize) => { resize = callback }, removeEventListener: remove }))
+  const wrapper = mountSidebar()
+  try {
+    await wrapper.setProps({ open: false })
+    expect(wrapper.get("aside").attributes("inert")).toBeDefined()
+    expect(wrapper.get("aside").attributes("aria-hidden")).toBe("true")
+    await wrapper.setProps({ open: true })
+    expect(wrapper.get("aside").attributes("inert")).toBeUndefined()
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+    expect(wrapper.emitted("close")).toHaveLength(1)
+    await wrapper.setProps({ open: false })
+    resize({ matches: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get("aside").attributes("inert")).toBeUndefined()
+    expect(wrapper.get("aside").attributes("aria-hidden")).toBeUndefined()
+  } finally {
+    wrapper.unmount()
+    expect(remove).toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("wires Show Hide and Quit tray actions to the main window and app exit", async () => {
+  const { readFileSync } = await import("node:fs")
+  const host = readFileSync("src-tauri/src/lib.rs", "utf8")
+  for (const [id, label] of [["show", "Show"], ["hide", "Hide"], ["quit", "Quit"]]) {
+    expect(host).toContain(`MenuItem::with_id(app, "${id}", "${label}", true, None::<&str>)`)
+  }
+  expect(host).toContain('Menu::with_items(app, &[&show, &hide, &quit])')
+  expect(host).toContain('.tooltip("Elefant - Rumble")')
+  expect(host).toContain('.menu(&menu)')
+  expect(host).toMatch(/dispatch_tray_action\(\s*event.id.as_ref\(\),\s*\|\| focus_main_window\(app\),/)
+  expect(host).toMatch(/\|\| \{\s*if let Some\(window\) = app.get_webview_window\(MAIN_WINDOW_LABEL\) \{\s*let _ = window.hide\(\)/)
+  expect(host).toContain('|code| app.exit(code)')
+  expect(host).toContain('"quit" => quit(0)')
+})

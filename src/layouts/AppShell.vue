@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
 
       <main class="flex-1 overflow-auto bg-[var(--primary-100)] p-6">
         <RouterView v-slot="{ Component }">
-          <KeepAlive include="DocumentReviewView,ResearchView,TranslationView">
+          <KeepAlive include="DocumentReviewView,DocumentDraftView,ResearchView,TranslationView">
             <component :is="Component" />
           </KeepAlive>
         </RouterView>

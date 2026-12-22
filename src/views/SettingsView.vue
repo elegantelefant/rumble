@@ -78,7 +78,6 @@ type ProviderOption = {
   label: string;
   description: string;
   requiresKey: boolean;
-  supportsLocalConfig?: boolean;
 };
 
 type SecretRecord = {
@@ -96,7 +95,6 @@ const providerOptions: ProviderOption[] = [
     label: "Ollama · Elefant Legal Blend",
     description: "Runs locally via Ollama. Configure host and model name.",
     requiresKey: false,
-    supportsLocalConfig: true,
   },
   {
     id: "openai",
@@ -219,7 +217,7 @@ onMounted(async () => {
 const localConfig = reactive({
   host: "http://127.0.0.1",
   port: "11434",
-  model: "elefant-legal-blend",
+  model: "",
 });
 
 const newSecret = reactive({
@@ -485,6 +483,16 @@ const selectedProviderDetails = computed(() =>
           </label>
         </fieldset>
 
+        <fieldset class="space-y-2">
+          <legend class="text-base font-semibold">Local runtime configuration</legend>
+          <p class="text-xs text-[var(--primary-500)]">Saved host, port and model apply when Rumble next starts. Host must be a loopback address (for example, http://127.0.0.1 or http://localhost).</p>
+          <div class="grid gap-2 md:grid-cols-3">
+            <label class="text-sm">Host<input v-model="localConfig.host" class="input" placeholder="http://127.0.0.1" /></label>
+            <label class="text-sm">Port<input v-model="localConfig.port" class="input" placeholder="11434" /></label>
+            <label class="text-sm">Model (optional)<input v-model="localConfig.model" class="input" placeholder="elefant-legal-blend" /></label>
+          </div>
+        </fieldset>
+
         <div>
           <h2 class="text-base font-semibold text-[var(--primary-800)]">Configured secrets</h2>
           <p class="text-xs text-[var(--primary-500)]">
@@ -542,14 +550,7 @@ const selectedProviderDetails = computed(() =>
               API key / token
               <input v-model="newSecret.key" class="input mt-1" placeholder="sk-..." type="password" />
             </label>
-            <label v-if="selectedProviderDetails?.supportsLocalConfig" class="text-xs font-semibold text-[var(--primary-600)] md:col-span-2">
-              Local runtime configuration
-              <div class="mt-1 grid gap-2 md:grid-cols-3">
-                <input v-model="localConfig.host" class="input" placeholder="http://127.0.0.1" />
-                <input v-model="localConfig.port" class="input" placeholder="11434" />
-                <input v-model="localConfig.model" class="input" placeholder="elefant-legal-blend" />
-              </div>
-            </label>
+
             <label class="md:col-span-2 text-xs font-semibold text-[var(--primary-600)]">
               Notes
               <textarea v-model="newSecret.notes" class="input mt-1" placeholder="Usage hints, rate limits, matter restrictions..." />

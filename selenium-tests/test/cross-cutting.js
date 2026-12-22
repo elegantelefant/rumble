@@ -3,7 +3,7 @@
 
 import { By } from "selenium-webdriver";
 import { expect } from "chai";
-import { getDriver, navigateTo } from "./helpers.js";
+import { getDriver, navigateTo, waitFor } from "./helpers.js";
 
 // Toast elements have pointer-events-auto + cursor-pointer + rounded-lg classes.
 // This combo is unique to toast items inside the ToastProvider container.
@@ -93,6 +93,12 @@ describe("Toast System", function () {
 });
 
 describe("KeepAlive State Preservation", function () {
+  after(async function () {
+    const driver = getDriver();
+    await driver.navigate().refresh();
+    await waitFor("h1", 15_000);
+  });
+
   it("Document Review preserves the custom prompt across navigation", async function () {
     const driver = getDriver();
     await navigateTo("/review");

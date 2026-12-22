@@ -3,6 +3,7 @@
 // ABOUTME: Accessible at /setup, auto-redirected to on first launch if Ollama isn't ready.
 
 import { ref, onMounted } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { useRouter } from "vue-router";
 import { health, ready, listModels, sidecarStatus, type SidecarStatus } from "../api/sidecar";
 import { setupVerified } from "../router";
@@ -11,7 +12,7 @@ import { setupVerified } from "../router";
 // (possibly still-unread) backend mode.
 import { CONFIDENTIALITY } from "../composables/backendMode";
 
-type SetupState = "checking" | "no-service" | "no-ollama" | "no-models" | "ready";
+type SetupState = "checking" | "no-service" | "no-ollama" | "no-models" | "model-error" | "ready";
 
 // How long setup waits for the local service to finish starting: a first launch
 // may be migrating a large existing database (#159).
@@ -24,6 +25,21 @@ const router = useRouter();
 const state = ref<SetupState>("checking");
 const models = ref<{ id: string; name: string }[]>([]);
 const errorDetail = ref("");
+const openingLogs = ref(false);
+const logsError = ref("");
+
+async function openLogs() {
+  if (openingLogs.value) return;
+  openingLogs.value = true;
+  logsError.value = "";
+  try {
+    await invoke("open_logs_folder");
+  } catch (error) {
+    logsError.value = `Could not open logs folder: ${String(error)}`;
+  } finally {
+    openingLogs.value = false;
+  }
+}
 
 // Never "starting": a wait that runs out, or a status the host can't give, is a failure
 // of Rumble's own service, not a reason to send the user to Ollama.
@@ -80,14 +96,16 @@ async function checkStatus() {
 
   try {
     const modelsRes = await listModels();
+    if (modelsRes.error) throw new Error(modelsRes.error);
     if (!modelsRes.models || modelsRes.models.length === 0) {
       state.value = "no-models";
       return;
     }
     models.value = modelsRes.models;
     state.value = "ready";
-  } catch {
-    state.value = "no-models";
+  } catch (error) {
+    state.value = "model-error";
+    errorDetail.value = typeof error === "string" ? error : error instanceof Error ? error.message : "Could not load models.";
   }
 }
 
@@ -142,6 +160,12 @@ onMounted(checkStatus);
             {{ errorDetail }}
           </p>
         </div>
+      </div>
+
+      <div v-else-if="state === 'model-error'" class="card space-y-4">
+        <h2 class="text-xl font-semibold">Could not load models</h2>
+        <p role="alert" class="alert-destructive">{{ errorDetail }}</p>
+        <p>Check the logs for details, then retry.</p>
       </div>
 
       <!-- Ollama not installed / not running -->
@@ -278,6 +302,12 @@ onMounted(checkStatus);
             Get started
           </button>
         </div>
+      </div>
+
+      <div v-if="state === 'no-service' || state === 'model-error'" class="flex flex-wrap gap-3">
+        <button type="button" class="btn-secondary" :disabled="openingLogs" @click="openLogs">Open logs folder</button>
+        <button type="button" class="btn-primary" @click="checkStatus">Retry</button>
+        <p v-if="logsError" role="alert" class="alert-destructive">{{ logsError }}</p>
       </div>
 
       <!-- Footer link -->
