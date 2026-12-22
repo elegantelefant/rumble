@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.226"
+    "version": "0.371.227"
   },
   "paths": {
     "/health": {
@@ -48571,7 +48571,6 @@
           "search-us_pa_legislation",
           "search-in_cases_v2",
           "search-in_legislation",
-          "search-in_regulatory",
           "search-jp_cases",
           "search-jp_legislation",
           "search-kr_cases",
