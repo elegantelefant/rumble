@@ -1,14 +1,15 @@
 <script setup lang="ts">
-// ABOUTME: First-launch setup page — checks Rumble's local service, then Ollama, and guides the user.
+// ABOUTME: First-launch setup page -- checks Rumble's local service, then Ollama, and guides the user.
 // ABOUTME: Accessible at /setup, auto-redirected to on first launch if Ollama isn't ready.
 
 import { ref, onMounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useRouter } from "vue-router";
 import { health, ready, listModels, sidecarStatus, type SidecarStatus } from "../api/sidecar";
 import { setupVerified } from "../router";
-// Setup only ever configures Ollama — it runs before any other mode is
-// reachable — so it reads the local state directly rather than the current
+// Setup only ever configures Ollama -- it runs before any other mode is
+// reachable -- so it reads the local state directly rather than the current
 // (possibly still-unread) backend mode.
 import { CONFIDENTIALITY } from "../composables/backendMode";
 
@@ -20,6 +21,8 @@ const SIDECAR_START_WAIT_MS = 120_000;
 const SIDECAR_START_POLL_MS = 500;
 const SIDECAR_START_TIMED_OUT =
   "Rumble's local service didn't finish starting within 2 minutes. Settings → Open logs folder has the details.";
+const OLLAMA_URL = "https://ollama.com";
+const PULL_COMMAND = "ollama pull llama3.2";
 
 const router = useRouter();
 const state = ref<SetupState>("checking");
@@ -27,6 +30,48 @@ const models = ref<{ id: string; name: string }[]>([]);
 const errorDetail = ref("");
 const openingLogs = ref(false);
 const logsError = ref("");
+const restartingService = ref(false);
+const copiedPullCommand = ref(false);
+
+async function openExternal(url: string) {
+  try {
+    await openUrl(url);
+  } catch (error) {
+    errorDetail.value = `Could not open the link: ${typeof error === "string" ? error : String(error)}`;
+  }
+}
+
+async function copyPullCommand() {
+  try {
+    await navigator.clipboard.writeText(PULL_COMMAND);
+    copiedPullCommand.value = true;
+    setTimeout(() => {
+      copiedPullCommand.value = false;
+    }, 2000);
+  } catch (error) {
+    errorDetail.value = `Could not copy command: ${typeof error === "string" ? error : String(error)}`;
+  }
+}
+
+async function restartService() {
+  if (restartingService.value) return;
+  restartingService.value = true;
+  errorDetail.value = "";
+  try {
+    await invoke("restart_sidecar");
+  } catch (error) {
+    state.value = "no-service";
+    errorDetail.value = typeof error === "string" ? error : String(error);
+    restartingService.value = false;
+    return;
+  }
+  restartingService.value = false;
+  await checkStatus();
+}
+
+function openSettings() {
+  router.push("/settings");
+}
 
 async function openLogs() {
   if (openingLogs.value) return;
@@ -152,7 +197,7 @@ onMounted(checkStatus);
           <div>
             <h2 class="text-xl font-semibold text-[var(--primary-900)]">Rumble's local service didn't start</h2>
             <p class="mt-1 text-sm text-[var(--primary-500)]">
-              This is a problem inside Rumble, not with Ollama. Fix what it says below, then quit and reopen Rumble.
+              This is a problem inside Rumble, not with Ollama. Restart the local service below, inspect the logs, or open Settings.
             </p>
           </div>
 
@@ -187,7 +232,13 @@ onMounted(checkStatus);
               <div>
                 <p class="font-medium">Download Ollama</p>
                 <p class="text-[var(--primary-500)]">
-                  Visit <span class="font-mono text-[var(--accent-600)]">ollama.com</span> and install it for your platform.
+                  Visit
+                  <a
+                    :href="OLLAMA_URL"
+                    class="font-mono text-[var(--accent-600)] underline hover:text-[var(--accent-700)]"
+                    @click.prevent="openExternal(OLLAMA_URL)"
+                  >ollama.com</a>
+                  and install it for your platform.
                 </p>
               </div>
             </li>
@@ -196,7 +247,7 @@ onMounted(checkStatus);
               <div>
                 <p class="font-medium">Start Ollama</p>
                 <p class="text-[var(--primary-500)]">
-                  Open the Ollama app. It runs in the background — you should see its icon in your menu bar or system tray.
+                  Open the Ollama app. It runs in the background; you should see its icon in your menu bar or system tray.
                 </p>
               </div>
             </li>
@@ -233,7 +284,7 @@ onMounted(checkStatus);
           <div>
             <h2 class="text-xl font-semibold text-[var(--primary-900)]">Pull a model</h2>
             <p class="mt-1 text-sm text-[var(--primary-500)]">
-              Ollama is running, but you need at least one AI model. We recommend <span class="font-mono font-medium">llama3.2</span> — it's fast, capable, and only 2 GB.
+              Ollama is running, but you need at least one AI model. We recommend <span class="font-mono font-medium">llama3.2</span> (fast, capable, and only 2 GB).
             </p>
           </div>
 
@@ -241,9 +292,14 @@ onMounted(checkStatus);
             <p class="mb-2 text-xs font-medium uppercase tracking-wide text-[var(--primary-500)]">
               Open a terminal and run:
             </p>
-            <code class="block rounded bg-[var(--primary-900)] px-4 py-3 font-mono text-sm text-[var(--primary-100)]">
-              ollama pull llama3.2
-            </code>
+            <div class="flex items-center gap-2">
+              <code class="block flex-1 rounded bg-[var(--primary-900)] px-4 py-3 font-mono text-sm text-[var(--primary-100)]">
+                {{ PULL_COMMAND }}
+              </code>
+              <button type="button" class="btn-secondary shrink-0 text-xs" @click="copyPullCommand">
+                {{ copiedPullCommand ? "Copied" : "Copy" }}
+              </button>
+            </div>
             <p class="mt-2 text-xs text-[var(--primary-500)]">
               This downloads ~2 GB. It only needs to happen once.
             </p>
@@ -257,7 +313,7 @@ onMounted(checkStatus);
             class="w-full rounded-lg bg-[var(--accent-500)] px-4 py-3 font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--accent-600)]"
             @click="checkStatus"
           >
-            I've pulled a model — check again
+            I've pulled a model, check again
           </button>
         </div>
       </div>
@@ -304,7 +360,16 @@ onMounted(checkStatus);
         </div>
       </div>
 
-      <div v-if="state === 'no-service' || state === 'model-error'" class="flex flex-wrap gap-3">
+      <div v-if="state === 'no-service'" class="flex flex-wrap gap-3">
+        <button type="button" class="btn-primary" :disabled="restartingService" @click="restartService">
+          {{ restartingService ? "Restarting..." : "Restart local service" }}
+        </button>
+        <button type="button" class="btn-secondary" :disabled="openingLogs" @click="openLogs">Open logs folder</button>
+        <button type="button" class="btn-secondary" @click="openSettings">Settings</button>
+        <p v-if="logsError" role="alert" class="alert-destructive w-full">{{ logsError }}</p>
+      </div>
+
+      <div v-else-if="state === 'model-error'" class="flex flex-wrap gap-3">
         <button type="button" class="btn-secondary" :disabled="openingLogs" @click="openLogs">Open logs folder</button>
         <button type="button" class="btn-primary" @click="checkStatus">Retry</button>
         <p v-if="logsError" role="alert" class="alert-destructive">{{ logsError }}</p>

@@ -54,18 +54,14 @@ fn install_panic_hook() {
     }));
 }
 
-fn log_sidecar_stderr(bytes: &[u8], secret: &str, db_key: &str) {
+fn log_sidecar_stderr(bytes: &[u8], secret: &str, db_key: &str, byok_key: Option<&str>) {
     let line = String::from_utf8_lossy(bytes);
-    let safe = if secret.is_empty() {
-        line.into_owned()
-    } else {
-        line.replace(secret, "[REDACTED]")
-    };
-    let safe = if db_key.is_empty() {
-        safe
-    } else {
-        safe.replace(db_key, "[REDACTED]")
-    };
+    let mut safe = line.into_owned();
+    for sensitive in [Some(secret), Some(db_key), byok_key].into_iter().flatten() {
+        if !sensitive.is_empty() {
+            safe = safe.replace(sensitive, "[REDACTED]");
+        }
+    }
     log::info!("[sidecar] {}", safe.trim());
 }
 
@@ -102,11 +98,18 @@ enum BackendMode {
     Premium,
 }
 
+struct ManagedSidecar {
+    child: Option<CommandChild>,
+    pid: u32,
+    exited: std::sync::Arc<(Mutex<bool>, std::sync::Condvar)>,
+    pidfile: PathBuf,
+}
+
 struct AppState {
     mode: Mutex<BackendMode>,
     http: Client,
     sidecar_port: Mutex<Option<u16>>,
-    sidecar_child: Mutex<Option<CommandChild>>,
+    sidecar_child: Mutex<Option<ManagedSidecar>>,
     /// Bumped on every spawn; a sidecar's reader task may touch the port only
     /// while its own generation is current.
     sidecar_generation: Mutex<u64>,
@@ -227,7 +230,7 @@ impl AppState {
     /// Records `generation`'s sidecar as failed, if it is still current, and hands back
     /// its child for the caller to stop: a sidecar that never answered must not keep
     /// the database open while the screen says it failed.
-    fn fail_if_current(&self, generation: u64, message: String) -> Option<CommandChild> {
+    fn fail_if_current(&self, generation: u64, message: String) -> Option<ManagedSidecar> {
         let current = self.sidecar_generation.lock().unwrap_or_else(|e| e.into_inner());
         if *current != generation {
             return None;
@@ -981,22 +984,6 @@ fn auth_get_token_inner() -> Result<String, String> {
 
 // --- Keychain commands ---
 
-#[tauri::command]
-fn auth_store_token(token: String) -> Result<(), String> {
-    keyring_entry("auth_token")?
-        .set_password(&token)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn auth_clear_token() -> Result<(), String> {
-    match keyring_entry("auth_token")?.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 const ALLOWED_PROVIDERS: &[&str] = &["elefant-local", "openai", "anthropic"];
 
 fn validate_provider(provider: &str) -> Result<(), String> {
@@ -1098,17 +1085,27 @@ fn get_backend_mode(state: State<'_, AppState>) -> BackendMode {
 /// Ok(true) when the mode changed and the sidecar is restarting, Ok(false)
 /// when it was already in that mode and nothing happened.
 fn set_backend_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -> Result<bool, String> {
-    apply_mode(&state, selectable_mode(&mode, BYOK_SELECTABLE)?, || spawn_sidecar(&app))
+    apply_mode(
+        &state,
+        selectable_mode(&mode, BYOK_SELECTABLE, PREMIUM_SELECTABLE)?,
+        || spawn_sidecar(&app),
+    )
 }
 
-/// v1 ships Ollama-only: BYOK is selectable in dev builds only, matching
-/// SettingsView's BYOK_SELECTABLE. Enforced here, not just in the webview.
+/// v1 ships Ollama-only: BYOK and Premium are blocked in release builds.
+/// Enforced here, not just in the webview.
 const BYOK_SELECTABLE: bool = cfg!(debug_assertions);
+const PREMIUM_SELECTABLE: bool = cfg!(debug_assertions);
 const BYOK_NOT_SELECTABLE: &str = "Your own key mode is not available in this version.";
 
-fn selectable_mode(mode: &str, byok_selectable: bool) -> Result<BackendMode, String> {
+fn selectable_mode(
+    mode: &str,
+    byok_selectable: bool,
+    premium_selectable: bool,
+) -> Result<BackendMode, String> {
     match parse_mode(mode)? {
         BackendMode::Byok if !byok_selectable => Err(BYOK_NOT_SELECTABLE.to_string()),
+        BackendMode::Premium if !premium_selectable => Err(PREMIUM_REQUIRED.to_string()),
         parsed => Ok(parsed),
     }
 }
@@ -1245,6 +1242,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         BackendMode::Byok => read_api_key(BYOK_KEY_PROVIDER)?,
         _ => None,
     };
+    let byok_key_for_log = byok_key.clone().map(Zeroizing::new);
     let mode_env = sidecar_mode_env(&mode, byok_key)?;
     let local_env = startup_local_config_env(settings_path(app).and_then(|path| read_settings(&path)));
 
@@ -1257,6 +1255,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
 
     let (_, key_dir) = data_dirs(app)?;
     let db_key = database_key(&data_dir, &key_dir)?;
+    let pidfile = data_dir.join(SIDECAR_PIDFILE);
     let sidecar_cmd = sidecar_command(app)?
         .args([
             "--port",
@@ -1277,20 +1276,28 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         .envs(mode_env)
         .envs(local_env);
 
+    // Retire the old sidecar's reader and stop any existing sidecar BEFORE
+    // spawning the replacement so two sidecars never contend for SQLCipher
+    // rumble.db and sidecar.pid.
+    let generation = state.next_sidecar_generation();
+    kill_sidecar(&state);
+
     let (mut rx, child) = sidecar_cmd
         .spawn()
         .map_err(|e| format!("failed to spawn sidecar: {}", e))?;
 
-    // Retire the old sidecar's reader before killing it, so it can't publish
-    // or clear the port once this one owns it.
-    let generation = state.next_sidecar_generation();
-    // Kill any existing sidecar before spawning a new one
-    kill_sidecar(&state);
+    let pid = child.pid();
+    let exited = std::sync::Arc::new((Mutex::new(false), std::sync::Condvar::new()));
 
-    // Store the child process handle for cleanup
+    // Store the child process handle for graceful shutdown and cleanup
     {
         let mut sidecar_child = state.sidecar_child.lock().unwrap_or_else(|e| e.into_inner());
-        *sidecar_child = Some(child);
+        *sidecar_child = Some(ManagedSidecar {
+            child: Some(child),
+            pid,
+            exited: exited.clone(),
+            pidfile,
+        });
     }
 
     // Read stdout in a background task, looking for PORT: confirmation
@@ -1323,8 +1330,11 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                                     Err(e) => {
                                         log::error!("[sidecar] health check failed: {}", e);
                                         let st = state_handle.state::<AppState>();
-                                        if let Some(child) = st.fail_if_current(generation, SIDECAR_UNHEALTHY_MESSAGE.to_string()) {
-                                            let _ = child.kill();
+                                        if let Some(managed) = st.fail_if_current(generation, SIDECAR_UNHEALTHY_MESSAGE.to_string()) {
+                                            let _ = tauri::async_runtime::spawn_blocking(move || {
+                                                stop_managed_sidecar(managed, SIDECAR_GRACEFUL_STOP_TIMEOUT);
+                                            })
+                                            .await;
                                         }
                                     }
                                 }
@@ -1333,23 +1343,39 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                     }
                 }
                 CommandEvent::Stderr(line_bytes) => {
-                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key.key);
+                    log_sidecar_stderr(
+                        &line_bytes,
+                        &secret_clone,
+                        &db_key.key,
+                        byok_key_for_log.as_deref().map(String::as_str),
+                    );
                 }
                 CommandEvent::Terminated(payload) => {
                     log::info!(
                         "[sidecar] terminated with code {:?}",
                         payload.code
                     );
+                    signal_sidecar_exited(&exited);
                     state_handle.state::<AppState>().mark_terminated_if_current(generation, payload.code);
                     break;
                 }
                 _ => {}
             }
         }
+        // Always unblock any waiter if the channel closed without a Terminated event.
+        signal_sidecar_exited(&exited);
     });
 
     log::info!("[sidecar] spawned, waiting for port {} to become healthy", port_clone);
     Ok(())
+}
+
+fn signal_sidecar_exited(exited: &(Mutex<bool>, std::sync::Condvar)) {
+    let mut done = exited.0.lock().unwrap_or_else(|e| e.into_inner());
+    if !*done {
+        *done = true;
+        exited.1.notify_all();
+    }
 }
 
 fn sidecar_exited_message(code: Option<i32>) -> String {
@@ -1359,14 +1385,185 @@ fn sidecar_exited_message(code: Option<i32>) -> String {
     }
 }
 
-fn kill_sidecar(state: &AppState) {
-    let mut child = state.sidecar_child.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(c) = child.take() {
-        log::info!("[sidecar] shutting down");
-        let _ = c.kill();
+const SIDECAR_GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const SIDECAR_FORCE_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[cfg(unix)]
+const UNIX_SIGTERM: i32 = 15;
+
+#[cfg(unix)]
+fn unix_send_signal(pid: u32, sig: i32) -> std::io::Result<()> {
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
     }
-    let mut port = state.sidecar_port.lock().unwrap_or_else(|e| e.into_inner());
-    *port = None;
+    let pid = i32::try_from(pid)
+        .ok()
+        .filter(|&p| p > 0)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid pid"))?;
+    // SAFETY: `pid` is validated > 0 (never 0 or -1) and `sig` is a standard POSIX signal.
+    let rc = unsafe { kill(pid, sig) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(unix)]
+fn unix_process_alive(pid: u32) -> bool {
+    match unix_send_signal(pid, 0) {
+        Ok(()) => true,
+        // EPERM (1) means the process exists even if owned differently; ESRCH means it is gone.
+        Err(e) => e.raw_os_error() == Some(1),
+    }
+}
+
+trait StoppableChild {
+    fn pid(&self) -> u32;
+    fn close_stdin(&mut self);
+    fn has_exited(&mut self) -> bool;
+    fn wait_exited(&mut self, timeout: Duration) -> bool;
+    fn force_kill(&mut self);
+}
+
+impl StoppableChild for ManagedSidecar {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    fn close_stdin(&mut self) {
+        // Dropping CommandChild closes its stdin pipe, which triggers the sidecar's
+        // stdin EOF watcher (_watch_stdin_for_eof) for clean lifespan shutdown.
+        let _ = self.child.take();
+    }
+
+    fn has_exited(&mut self) -> bool {
+        *self.exited.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wait_exited(&mut self, timeout: Duration) -> bool {
+        let guard = self.exited.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (guard, _) = self
+            .exited
+            .1
+            .wait_timeout_while(guard, timeout, |exited| !*exited)
+            .unwrap_or_else(|e| e.into_inner());
+        *guard
+    }
+
+    fn force_kill(&mut self) {
+        if let Some(child) = self.child.take() {
+            let _ = child.kill();
+            return;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &self.pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+}
+
+/// Removes `pidfile` only when its recorded PID matches `dead_pid`, so a sibling
+/// Rumble instance's pidfile is never unlinked.
+fn remove_stale_pidfile(pidfile: Option<&Path>, dead_pid: u32) {
+    let Some(path) = pidfile else { return };
+    let recorded = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok());
+    if recorded == Some(dead_pid) {
+        if let Err(e) = remove_if_present(path) {
+            log::warn!("[sidecar] failed to remove stale pidfile {}: {}", path.display(), e);
+        }
+    }
+}
+
+/// Stops `child` gracefully so FastAPI's lifespan `finally:` can close SQLCipher
+/// and remove `sidecar.pid`. Escalates to SIGKILL / TerminateProcess only if the
+/// process does not exit within `graceful_timeout`, and cleans up a stale
+/// `sidecar.pid` once the process is confirmed dead.
+fn stop_child_gracefully(
+    child: &mut impl StoppableChild,
+    pidfile: Option<&Path>,
+    graceful_timeout: Duration,
+) -> bool {
+    let pid = child.pid();
+    if child.has_exited() {
+        remove_stale_pidfile(pidfile, pid);
+        return true;
+    }
+
+    #[cfg(unix)]
+    {
+        if let Err(e) = unix_send_signal(pid, UNIX_SIGTERM) {
+            log::warn!("[sidecar] failed to send SIGTERM to pid {}: {}", pid, e);
+        }
+    }
+    #[cfg(windows)]
+    {
+        child.close_stdin();
+    }
+
+    if child.wait_exited(graceful_timeout) {
+        log::info!("[sidecar] pid {} exited cleanly", pid);
+        remove_stale_pidfile(pidfile, pid);
+        return true;
+    }
+
+    log::warn!(
+        "[sidecar] pid {} did not exit within {:?}; forcing termination",
+        pid,
+        graceful_timeout
+    );
+    child.force_kill();
+    let exited = child.wait_exited(SIDECAR_FORCE_WAIT_TIMEOUT);
+    let confirmed_dead = exited || {
+        #[cfg(unix)]
+        {
+            !unix_process_alive(pid)
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    };
+    if confirmed_dead {
+        remove_stale_pidfile(pidfile, pid);
+    }
+    confirmed_dead
+}
+
+fn stop_managed_sidecar(mut managed: ManagedSidecar, graceful_timeout: Duration) {
+    let pidfile = managed.pidfile.clone();
+    stop_child_gracefully(&mut managed, Some(&pidfile), graceful_timeout);
+}
+
+fn kill_sidecar(state: &AppState) {
+    let managed = {
+        let mut child = state.sidecar_child.lock().unwrap_or_else(|e| e.into_inner());
+        child.take()
+    };
+    {
+        let mut port = state.sidecar_port.lock().unwrap_or_else(|e| e.into_inner());
+        *port = None;
+    }
+    if let Some(managed) = managed {
+        log::info!("[sidecar] shutting down gracefully (pid {})", managed.pid);
+        stop_managed_sidecar(managed, SIDECAR_GRACEFUL_STOP_TIMEOUT);
+    }
+}
+
+#[tauri::command]
+async fn restart_sidecar(app: AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || spawn_sidecar(&handle))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
 }
 
 // --- Local data lifecycle ---
@@ -1630,7 +1827,13 @@ async fn delete_all_local_data(app: AppHandle) -> Result<bool, String> {
     let active = active_data_dir(&old, &new);
     let port_known = state.sidecar_port.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     check_ready_to_delete(state.may_hold_database(), port_known, &active.join(SIDECAR_PIDFILE))?;
-    kill_sidecar(&state);
+    let handle_for_kill = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle_for_kill.state::<AppState>();
+        kill_sidecar(&state);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     // The old dir too, so a database left there can't be migrated back in.
     let deleted = delete_after_sidecar_exit(&active.join(SIDECAR_PIDFILE), &[&new, &old], SIDECAR_STOP_TIMEOUT).await;
 
@@ -1852,7 +2055,13 @@ async fn pick_templates_folder(app: AppHandle) -> Result<Option<String>, String>
     let path = path
         .into_path()
         .map_err(|e| format!("invalid templates folder path: {}", e))?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    let folder = path.to_string_lossy().into_owned();
+    let settings_file = settings_path(&app)?;
+    let folder_to_save = folder.clone();
+    tauri::async_runtime::spawn_blocking(move || save_templates_folder_to(&settings_file, &folder_to_save))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(Some(folder))
 }
 
 /// Lives in app_local_data_dir, not app_data_dir: on Windows the latter is the
@@ -1896,14 +2105,10 @@ fn read_settings(path: &Path) -> Result<Option<Settings>, String> {
     }
 }
 
-/// Writes `incoming` over the stored file's top-level groups, so groups this
-/// caller doesn't send survive. A corrupt file is renamed aside first and its
-/// new path returned, so a save never destroys what it couldn't read.
-fn save_settings_to(path: &Path, incoming: Settings) -> Result<Option<PathBuf>, String> {
-    let context = |e: String| format!("couldn't save settings to {}: {}", path.display(), e);
-    let (mut settings, aside) = match read_stored_settings(path).map_err(context)? {
-        StoredSettings::Missing => (Settings::new(), None),
-        StoredSettings::Valid(stored) => (stored, None),
+fn read_or_rotate_corrupt_settings(path: &Path) -> Result<(Settings, Option<PathBuf>), String> {
+    match read_stored_settings(path)? {
+        StoredSettings::Missing => Ok((Settings::new(), None)),
+        StoredSettings::Valid(stored) => Ok((stored, None)),
         StoredSettings::Corrupt(_) => {
             // The uuid keeps two corrupt saves within one second from overwriting each other's aside.
             let aside = path.with_file_name(format!(
@@ -1913,22 +2118,73 @@ fn save_settings_to(path: &Path, incoming: Settings) -> Result<Option<PathBuf>, 
                 Uuid::new_v4().simple()
             ));
             std::fs::rename(path, &aside)
-                .map_err(|e| context(format!("couldn't move the unreadable file aside: {}", e)))?;
-            (Settings::new(), Some(aside))
+                .map_err(|e| format!("couldn't move the unreadable file aside: {}", e))?;
+            Ok((Settings::new(), Some(aside)))
         }
-    };
-    settings.extend(incoming);
+    }
+}
+
+/// Strips any webview-supplied `workspace.templatesPath` and preserves the
+/// host-persisted value from `stored`, so only the native folder picker can
+/// grant template directory access.
+fn merge_settings_preserving_templates_path(stored: &mut Settings, mut incoming: Settings) {
+    let preserved_templates_path = stored
+        .get("workspace")
+        .and_then(|w| w.as_object())
+        .and_then(|w| w.get("templatesPath"))
+        .cloned();
+
+    if let Some(workspace) = incoming.get_mut("workspace") {
+        if let Some(obj) = workspace.as_object_mut() {
+            obj.remove("templatesPath");
+            if let Some(preserved) = preserved_templates_path {
+                obj.insert("templatesPath".to_string(), preserved);
+            }
+        } else {
+            incoming.remove("workspace");
+        }
+    }
+
+    stored.extend(incoming);
+}
+
+/// Host-only persistence for the templates folder picked via the native dialog.
+fn save_templates_folder_to(path: &Path, folder: &str) -> Result<Option<PathBuf>, String> {
+    let context = |e: String| format!("couldn't save settings to {}: {}", path.display(), e);
+    let (mut settings, aside) = read_or_rotate_corrupt_settings(path).map_err(context)?;
+    let workspace = settings
+        .entry("workspace".to_string())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if !workspace.is_object() {
+        *workspace = serde_json::Value::Object(serde_json::Map::new());
+    }
+    workspace.as_object_mut().unwrap().insert(
+        "templatesPath".to_string(),
+        serde_json::Value::String(folder.to_string()),
+    );
     write_settings(path, &settings)?;
     Ok(aside)
 }
 
-/// Atomic rename of a synced temp file, followed by a directory sync on Unix.
+/// Writes `incoming` over the stored file's top-level groups, so groups this
+/// caller doesn't send survive, while ignoring any webview-supplied
+/// `workspace.templatesPath`. A corrupt file is renamed aside first and its
+/// new path returned, so a save never destroys what it couldn't read.
+fn save_settings_to(path: &Path, incoming: Settings) -> Result<Option<PathBuf>, String> {
+    let context = |e: String| format!("couldn't save settings to {}: {}", path.display(), e);
+    let (mut settings, aside) = read_or_rotate_corrupt_settings(path).map_err(context)?;
+    merge_settings_preserving_templates_path(&mut settings, incoming);
+    write_settings(path, &settings)?;
+    Ok(aside)
+}
+
+/// Atomic rename of a synced 0600 temp file, followed by a directory sync on Unix.
 fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
     let write = || {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        write_atomically(path, |file| {
+        write_secret_atomically(path, |file| {
             serde_json::to_writer_pretty(file, settings).map_err(|e| e.to_string())
         })
     };
@@ -2057,6 +2313,51 @@ fn template_files(dir: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ))]
+    const O_NOFOLLOW: i32 = 0x0100;
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"),
+    ))]
+    const O_NOFOLLOW: i32 = 0o0100000;
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")),
+    ))]
+    const O_NOFOLLOW: i32 = 0o0400000;
+
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(unix)]
+fn is_symlink_loop_error(e: &std::io::Error) -> bool {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ))]
+    const ELOOP: i32 = 62;
+    #[cfg(target_os = "linux")]
+    const ELOOP: i32 = 40;
+    e.raw_os_error() == Some(ELOOP)
+}
+
 /// Reading an online-only placeholder makes the sync client download it; offline, the read fails.
 fn template_bytes(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
     if !is_template_name(name) {
@@ -2068,7 +2369,27 @@ fn template_bytes(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
         _ => format!("Couldn't read {name} ({e}). {TEMPLATE_UNREADABLE_HINT}"),
     };
     let too_large = || format!("{name} is larger than the {MAX_UPLOAD_MB} MB upload limit.");
-    let metadata = std::fs::symlink_metadata(&path).map_err(unreadable)?;
+
+    // Open with O_NOFOLLOW on Unix so a symlink cannot be swapped in between check and open.
+    #[cfg(unix)]
+    let file = open_no_follow(&path).map_err(|e| {
+        if is_symlink_loop_error(&e) {
+            format!("{name} isn't a template Rumble can read.")
+        } else {
+            unreadable(e)
+        }
+    })?;
+
+    #[cfg(not(unix))]
+    let file = {
+        let sym_meta = std::fs::symlink_metadata(&path).map_err(unreadable)?;
+        if !sym_meta.is_file() {
+            return Err(format!("{name} isn't a template Rumble can read."));
+        }
+        std::fs::File::open(&path).map_err(unreadable)?
+    };
+
+    let metadata = file.metadata().map_err(unreadable)?;
     if !metadata.is_file() {
         return Err(format!("{name} isn't a template Rumble can read."));
     }
@@ -2077,9 +2398,11 @@ fn template_bytes(dir: &Path, name: &str) -> Result<Vec<u8>, String> {
     }
     // Bounded in case the file grew, or hydrated larger, after the size check.
     let mut data = Vec::new();
-    std::fs::File::open(&path)
-        .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_UPLOAD_BYTES as u64 + 1), &mut data))
-        .map_err(unreadable)?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, MAX_UPLOAD_BYTES as u64 + 1),
+        &mut data,
+    )
+    .map_err(unreadable)?;
     if data.len() > MAX_UPLOAD_BYTES {
         return Err(too_large());
     }
@@ -2192,8 +2515,6 @@ pub fn run() {
             extract_document,
             stream_message,
             // Auth / keychain
-            auth_store_token,
-            auth_clear_token,
             store_api_key,
             has_api_key,
             delete_api_key,
@@ -2202,6 +2523,7 @@ pub fn run() {
             set_backend_mode,
             // Sidecar
             sidecar_status,
+            restart_sidecar,
             // Document export
             export_draft_docx,
             // Settings
@@ -2358,15 +2680,22 @@ mod tests {
         ).await;
         assert!(result.is_err());
         let db_key = "private-db-key-130";
-        log_sidecar_stderr(format!("INFO sidecar started {secret} {db_key}").as_bytes(), secret, db_key);
+        let byok_key = "sk-private-byok-key-261";
+        log_sidecar_stderr(
+            format!("INFO sidecar started {secret} {db_key} {byok_key}").as_bytes(),
+            secret,
+            db_key,
+            Some(byok_key),
+        );
         log::logger().flush();
         logger.0.lock().unwrap().take();
         let logged = std::fs::read_to_string(&path).unwrap();
         assert!(logged.contains("HTTP response status 500"));
-        assert!(logged.contains("INFO sidecar started [REDACTED]"));
+        assert!(logged.contains("INFO sidecar started [REDACTED] [REDACTED] [REDACTED]"));
         assert!(!logged.contains(private_text), "request/response body reached the log");
         assert!(!logged.contains(secret), "sidecar secret reached the log");
         assert!(!logged.contains(db_key), "database key reached the log");
+        assert!(!logged.contains(byok_key), "BYOK API key reached the log");
     }
 
     fn make_state(mode: BackendMode, port: Option<u16>) -> AppState {
@@ -2651,18 +2980,25 @@ mod tests {
         assert_eq!(secret, None);
     }
 
-    // --- set_backend_mode: BYOK only where it is selectable ---
+    // --- set_backend_mode: BYOK and Premium only where selectable ---
 
     #[test]
     fn selectable_mode_refuses_byok_when_not_selectable() {
-        assert_eq!(selectable_mode("byok", false), Err(BYOK_NOT_SELECTABLE.to_string()));
+        assert_eq!(selectable_mode("byok", false, false), Err(BYOK_NOT_SELECTABLE.to_string()));
     }
 
     #[test]
-    fn selectable_mode_allows_byok_only_when_selectable() {
-        assert_eq!(selectable_mode("byok", true), Ok(BackendMode::Byok));
-        assert_eq!(selectable_mode("ollama", false), Ok(BackendMode::Ollama));
-        assert_eq!(selectable_mode("nope", true), Err("unknown backend mode: nope".to_string()));
+    fn selectable_mode_refuses_premium_when_not_selectable() {
+        assert_eq!(selectable_mode("premium", false, false), Err(PREMIUM_REQUIRED.to_string()));
+        assert_eq!(selectable_mode("premium", true, false), Err(PREMIUM_REQUIRED.to_string()));
+    }
+
+    #[test]
+    fn selectable_mode_allows_byok_and_premium_only_when_selectable() {
+        assert_eq!(selectable_mode("byok", true, false), Ok(BackendMode::Byok));
+        assert_eq!(selectable_mode("premium", false, true), Ok(BackendMode::Premium));
+        assert_eq!(selectable_mode("ollama", false, false), Ok(BackendMode::Ollama));
+        assert_eq!(selectable_mode("nope", true, true), Err("unknown backend mode: nope".to_string()));
     }
 
     // --- IPC surface: no filesystem walk or raw secrets for the webview ---
@@ -2672,10 +3008,19 @@ mod tests {
         let source = include_str!("lib.rs");
         let start = source.find(concat!("generate_handler", "![")).unwrap();
         let handlers = &source[start..start + source[start..].find("])").unwrap()];
-        for removed in ["scan_folder", "move_to_trash", "auth_get_token", "get_api_key", "sidecar_secret"] {
+        for removed in [
+            "scan_folder",
+            "move_to_trash",
+            "auth_get_token",
+            "auth_store_token",
+            "auth_clear_token",
+            "get_api_key",
+            "sidecar_secret",
+        ] {
             assert!(!handlers.contains(removed), "{} is still an IPC command", removed);
         }
         assert!(handlers.contains("has_api_key"));
+        assert!(handlers.contains("restart_sidecar"));
     }
 
     #[test]
@@ -3159,6 +3504,82 @@ mod tests {
 
         assert!(err.starts_with("couldn't save settings to "), "got: {}", err);
         assert!(err.contains(&path.display().to_string()), "got: {}", err);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_write_is_owner_only_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+
+        save_settings_to(&path, sample_settings()).unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn save_templates_folder_persists_path_and_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+        save_settings_to(
+            &path,
+            settings_of(serde_json::json!({"localConfig": {"host": "http://127.0.0.1", "port": "11434"}})),
+        )
+        .unwrap();
+
+        save_templates_folder_to(&path, "/firm/templates").unwrap();
+
+        let stored = read_settings(&path).unwrap().unwrap();
+        assert_eq!(
+            stored.get("workspace").and_then(|w| w.get("templatesPath")).and_then(|v| v.as_str()),
+            Some("/firm/templates")
+        );
+        assert_eq!(
+            stored.get("localConfig").and_then(|c| c.get("port")).and_then(|v| v.as_str()),
+            Some("11434")
+        );
+    }
+
+    #[test]
+    fn save_settings_ignores_webview_templates_path_and_preserves_host_picked_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+
+        // First: no host-picked path yet -> webview cannot inject one via save_settings.
+        save_settings_to(
+            &path,
+            settings_of(serde_json::json!({
+                "workspace": {"templatesPath": "/etc"},
+                "localConfig": {"host": "http://127.0.0.1", "port": "11434"}
+            })),
+        )
+        .unwrap();
+        let stored = read_settings(&path).unwrap().unwrap();
+        assert_eq!(templates_folder(&stored), None);
+
+        // Second: host picks a folder -> subsequent save_settings with arbitrary path keeps host path.
+        save_templates_folder_to(&path, "/firm/templates").unwrap();
+        save_settings_to(
+            &path,
+            settings_of(serde_json::json!({
+                "workspace": {"templatesPath": "/etc/passwd"},
+                "localConfig": {"host": "http://localhost", "port": "11435", "model": "llama3.2"}
+            })),
+        )
+        .unwrap();
+        let stored = read_settings(&path).unwrap().unwrap();
+        assert_eq!(templates_folder(&stored), Some(PathBuf::from("/firm/templates")));
+        assert_eq!(
+            stored.get("localConfig").and_then(|c| c.get("model")).and_then(|v| v.as_str()),
+            Some("llama3.2")
+        );
+
+        // Third: malformed non-object workspace cannot wipe templatesPath.
+        save_settings_to(&path, settings_of(serde_json::json!({"workspace": "evil"}))).unwrap();
+        let stored = read_settings(&path).unwrap().unwrap();
+        assert_eq!(templates_folder(&stored), Some(PathBuf::from("/firm/templates")));
     }
 
     // --- make_http_request (wiremock) ---
@@ -3870,6 +4291,170 @@ mod tests {
         assert_eq!(names_in(dir.path()).len(), 4);
     }
 
+    // --- Real child-process graceful shutdown & pidfile cleanup (P0-1) ---
+
+    struct TestStdChild {
+        child: std::process::Child,
+        exit_status: Option<std::process::ExitStatus>,
+    }
+
+    impl StoppableChild for TestStdChild {
+        fn pid(&self) -> u32 {
+            self.child.id()
+        }
+
+        fn close_stdin(&mut self) {
+            let _ = self.child.stdin.take();
+        }
+
+        fn has_exited(&mut self) -> bool {
+            if self.exit_status.is_some() {
+                return true;
+            }
+            if let Ok(Some(status)) = self.child.try_wait() {
+                self.exit_status = Some(status);
+                return true;
+            }
+            false
+        }
+
+        fn wait_exited(&mut self, timeout: Duration) -> bool {
+            let deadline = std::time::Instant::now() + timeout;
+            while !self.has_exited() {
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            true
+        }
+
+        fn force_kill(&mut self) {
+            let _ = self.child.kill();
+            if let Ok(status) = self.child.wait() {
+                self.exit_status = Some(status);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn graceful_stop_lets_real_child_remove_pidfile_and_delete_local_data() {
+        use std::io::BufRead;
+        let dir = tempfile::tempdir().unwrap();
+        write_files(dir.path(), DB_FILES, "x");
+        let pidfile = dir.path().join(SIDECAR_PIDFILE);
+
+        // Real child process that writes sidecar.pid, traps SIGTERM to close cleanly
+        // and remove sidecar.pid (just like FastAPI's lifespan finally block), then waits.
+        let mut child = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "pidfile=\"$1\"; \
+                 echo $$ > \"$pidfile\"; \
+                 trap 'rm -f \"$pidfile\"; exit 0' TERM; \
+                 echo READY; \
+                 while true; do sleep 1; done",
+                "--",
+                pidfile.to_str().unwrap(),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let stdout = child.stdout.take().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(stdout).read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "READY");
+        assert!(pidfile.is_file(), "child must have written sidecar.pid");
+
+        let mut managed = TestStdChild { child, exit_status: None };
+        let stopped = stop_child_gracefully(&mut managed, Some(&pidfile), Duration::from_secs(5));
+        assert!(stopped, "real child must stop gracefully on SIGTERM");
+        assert_eq!(
+            managed.exit_status.and_then(|s| s.code()),
+            Some(0),
+            "child must exit cleanly via SIGTERM trap, not SIGKILL"
+        );
+        assert!(!pidfile.exists(), "child's SIGTERM handler must remove sidecar.pid");
+
+        delete_after_sidecar_exit(&pidfile, &[dir.path()], SIDECAR_STOP_TIMEOUT)
+            .await
+            .unwrap();
+        assert!(names_in(dir.path()).is_empty(), "all DB files must be deleted after clean stop");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn graceful_stop_escalates_to_sigkill_and_cleans_stale_pidfile_when_child_ignores_term() {
+        use std::io::BufRead;
+        let dir = tempfile::tempdir().unwrap();
+        write_files(dir.path(), DB_FILES, "x");
+        let pidfile = dir.path().join(SIDECAR_PIDFILE);
+
+        // Real child process that ignores SIGTERM so stop_child_gracefully must escalate.
+        let mut child = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "pidfile=\"$1\"; \
+                 trap '' TERM; \
+                 echo $$ > \"$pidfile\"; \
+                 echo READY; \
+                 while true; do sleep 1; done",
+                "--",
+                pidfile.to_str().unwrap(),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let stdout = child.stdout.take().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(stdout).read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "READY");
+        assert!(pidfile.is_file());
+
+        let mut managed = TestStdChild { child, exit_status: None };
+        let stopped = stop_child_gracefully(&mut managed, Some(&pidfile), Duration::from_millis(200));
+        assert!(stopped, "hung child must be force-killed after graceful timeout");
+        assert!(
+            managed.exit_status.and_then(|s| s.code()).is_none(),
+            "escalated child should be terminated by signal"
+        );
+        assert!(!pidfile.exists(), "stale sidecar.pid must be removed once child is confirmed dead");
+
+        delete_after_sidecar_exit(&pidfile, &[dir.path()], SIDECAR_STOP_TIMEOUT)
+            .await
+            .unwrap();
+        assert!(names_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn remove_stale_pidfile_never_unlinks_another_instances_pidfile() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join(SIDECAR_PIDFILE);
+        std::fs::write(&pidfile, "999999\n").unwrap();
+        remove_stale_pidfile(Some(&pidfile), 123456);
+        assert!(pidfile.exists(), "must not remove pidfile belonging to a different pid");
+        remove_stale_pidfile(Some(&pidfile), 999999);
+        assert!(!pidfile.exists(), "must remove pidfile matching the confirmed dead pid");
+    }
+
+    #[test]
+    fn start_sidecar_stops_previous_sidecar_before_spawning_replacement() {
+        let source = include_str!("lib.rs");
+        let start = source.find("fn start_sidecar(").unwrap();
+        let body = &source[start..start + source[start..].find("\nfn signal_sidecar_exited(").unwrap()];
+        let kill_pos = body.find("kill_sidecar(&state);").unwrap();
+        let spawn_pos = body.find(".spawn()").unwrap();
+        assert!(
+            kill_pos < spawn_pos,
+            "start_sidecar must stop the old sidecar before spawning the replacement"
+        );
+    }
+
     // --- resolve_database_key ---
 
     const STORED_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -4507,6 +5092,16 @@ mod tests {
         std::fs::create_dir(dir.path().join("templates")).unwrap();
         std::os::unix::fs::symlink(dir.path().join("secret"), dir.path().join("templates/link.txt")).unwrap();
         let err = template_bytes(&dir.path().join("templates"), "link.txt").unwrap_err();
+        assert!(err.contains("isn't a template Rumble can read"), "{err}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn template_bytes_refuses_a_dangling_symlink_via_o_nofollow() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("templates")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("missing.txt"), dir.path().join("templates/dangling.txt")).unwrap();
+        let err = template_bytes(&dir.path().join("templates"), "dangling.txt").unwrap_err();
         assert!(err.contains("isn't a template Rumble can read"), "{err}");
     }
 

@@ -182,10 +182,26 @@ describe("ResearchView", () => {
     expect(wrapper.text()).toContain("API surface")
   })
 
-  it("hides the API surface toggle in a packaged build", () => {
+  it("hides the API surface toggle and hosted-models hint in a packaged build", () => {
     vi.stubEnv("DEV", false)
     const wrapper = mountResearch()
     expect(wrapper.text()).not.toContain("API surface")
+    expect(wrapper.text()).not.toContain("Hosted models unlock")
+  })
+
+  it("preserves paragraph breaks in research memo messages via whitespace-pre-line", async () => {
+    vi.mocked(listJobs).mockResolvedValue([storedResearch("job-p1", "Multi-paragraph question")])
+    vi.mocked(pollResearchResult).mockResolvedValue({
+      report_id: "job-p1",
+      status: "completed",
+      result: "Paragraph one.\n\nParagraph two.",
+      sources: [],
+    } as never)
+    const wrapper = mountResearch()
+    await flushPromises()
+    const memoParagraph = wrapper.findAll(".message-assistant p").find((p) => p.text().includes("Paragraph one."))
+    expect(memoParagraph).toBeDefined()
+    expect(memoParagraph!.classes()).toContain("whitespace-pre-line")
   })
 
   it("renders research question textarea", () => {

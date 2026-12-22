@@ -98,4 +98,34 @@ describe("DocumentReviewView file intake", () => {
 
     expect(valueSetter).toHaveBeenCalledWith("")
   })
+
+  it("shows a clear toast when an unsupported file type is selected or dropped", async () => {
+    const wrapper = mountReview()
+    const badFile = new File(["legacy word"], "agreement.doc", { type: "application/msword" })
+    await uploadFile(wrapper, badFile)
+
+    expect(extractDocument).not.toHaveBeenCalled()
+    expect(mockAddToast).toHaveBeenCalledWith(
+      "Unsupported file type (agreement.doc). Please upload PDF, DOCX, or TXT files.",
+      "error",
+    )
+  })
+
+  it("uses distinct active and inactive session border classes without colliding", async () => {
+    vi.mocked(extractDocument).mockResolvedValue("Clause one.")
+    vi.mocked(createReviewJob).mockResolvedValue({ job_id: "job-1" } as never)
+    vi.mocked(waitForJob).mockReturnValue(new Promise(() => {}))
+
+    const wrapper = mountReview()
+    await uploadFile(wrapper, new File(["a"], "first.txt", { type: "text/plain" }))
+    await uploadFile(wrapper, new File(["b"], "second.txt", { type: "text/plain" }))
+
+    const buttons = wrapper.findAll("ul li > button")
+    const active = buttons.find((b) => b.text().includes("second.txt"))!
+    const inactive = buttons.find((b) => b.text().includes("first.txt"))!
+    expect(active.classes()).toContain("border-[var(--accent-500)]")
+    expect(active.classes()).not.toContain("border-[var(--primary-300)]")
+    expect(inactive.classes()).toContain("border-[var(--primary-300)]")
+    expect(inactive.classes()).not.toContain("border-[var(--accent-500)]")
+  })
 })

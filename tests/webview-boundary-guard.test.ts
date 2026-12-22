@@ -12,10 +12,18 @@ const EXCLUDED_MODELS_PREFIX = join("src", "api", "models") + sep;
 const CAPABILITIES_PATH = join(ROOT, "src-tauri", "capabilities", "default.json");
 const SCANNED_EXTENSIONS = [".vue", ".ts"];
 
-const ALLOWED_PERMISSIONS = [
+const ALLOWED_STRING_PERMISSIONS = [
   "core:default",
-  "opener:default",
   "updater:default",
+] as const;
+
+const ALLOWED_OPENER_URLS = [
+  "https://elefant.legal",
+  "https://elefant.legal/*",
+  "https://github.com/elegantelefant/rumble/*",
+  "https://ollama.com",
+  "https://ollama.com/*",
+  "mailto:ping@elefant.legal",
 ] as const;
 
 type BannedRule = {
@@ -151,7 +159,8 @@ function auditCapabilityManifest(manifest: CapabilityManifest): string[] {
     return issues;
   }
 
-  const allowedSet = new Set<string>(ALLOWED_PERMISSIONS);
+  const allowedStringSet = new Set<string>(ALLOWED_STRING_PERMISSIONS);
+  const allowedOpenerUrls = new Set<string>(ALLOWED_OPENER_URLS);
   const seen = new Set<string>();
 
   for (const rawEntry of manifest.permissions as PermissionEntry[]) {
@@ -198,7 +207,29 @@ function auditCapabilityManifest(manifest: CapabilityManifest): string[] {
       continue;
     }
 
-    if (!isString || !allowedSet.has(identifier)) {
+    if (/^opener:/i.test(identifier)) {
+      if (isString || identifier !== "opener:allow-open-url") {
+        issues.push(`broad or unscoped opener permission forbidden: ${JSON.stringify(rawEntry)}`);
+        continue;
+      }
+      if (!Array.isArray(rawEntry.allow) || rawEntry.allow.length === 0) {
+        issues.push("opener:allow-open-url must declare an explicit non-empty url allowlist");
+        continue;
+      }
+      for (const scopeEntry of rawEntry.allow) {
+        const url =
+          scopeEntry && typeof scopeEntry === "object" && "url" in scopeEntry && typeof scopeEntry.url === "string"
+            ? scopeEntry.url
+            : "";
+        if (!url || !allowedOpenerUrls.has(url)) {
+          issues.push(`opener url outside strict allowlist: ${JSON.stringify(scopeEntry)}`);
+        }
+      }
+      seen.add(identifier);
+      continue;
+    }
+
+    if (!isString || !allowedStringSet.has(identifier)) {
       issues.push(`permission outside strict allowlist: ${JSON.stringify(rawEntry)}`);
       continue;
     }
@@ -206,7 +237,7 @@ function auditCapabilityManifest(manifest: CapabilityManifest): string[] {
     seen.add(identifier);
   }
 
-  for (const required of ALLOWED_PERMISSIONS) {
+  for (const required of [...ALLOWED_STRING_PERMISSIONS, "opener:allow-open-url"]) {
     if (!seen.has(required)) {
       issues.push(`missing expected minimal permission: ${required}`);
     }
@@ -295,21 +326,34 @@ describe("webview IPC XSS and dialog boundary guard", () => {
 });
 
 describe("Tauri capability boundary guard", () => {
-  it("allows only core:default, opener:default, and updater:default", () => {
+  const MINIMAL_PERMISSIONS = [
+    ...ALLOWED_STRING_PERMISSIONS,
+    {
+      identifier: "opener:allow-open-url",
+      allow: ALLOWED_OPENER_URLS.map((url) => ({ url })),
+    },
+  ];
+
+  it("allows only core:default, scoped opener:allow-open-url, and updater:default", () => {
     const manifest = JSON.parse(readFileSync(CAPABILITIES_PATH, "utf-8")) as CapabilityManifest;
     expect(auditCapabilityManifest(manifest)).toEqual([]);
   });
 
-  it("rejects wildcard, shell, http, and unscoped fs capabilities", () => {
+  it("rejects wildcard, broad opener, shell, http, and unscoped fs capabilities", () => {
     expect(
       auditCapabilityManifest({
         windows: ["*"],
-        permissions: [...ALLOWED_PERMISSIONS],
+        permissions: MINIMAL_PERMISSIONS,
       }),
     ).toEqual([expect.stringContaining("wildcard")]);
 
     for (const dangerous of [
       "core:*",
+      "opener:default",
+      "opener:allow-open-url",
+      "opener:allow-open-path",
+      "opener:allow-reveal-item-in-dir",
+      { identifier: "opener:allow-open-url", allow: [{ url: "https://*" }] },
       "shell:allow-execute",
       "http:default",
       "fs:allow-read",
@@ -318,7 +362,7 @@ describe("Tauri capability boundary guard", () => {
     ]) {
       const issues = auditCapabilityManifest({
         windows: ["main"],
-        permissions: [...ALLOWED_PERMISSIONS, dangerous],
+        permissions: [...MINIMAL_PERMISSIONS, dangerous],
       });
       expect(issues.length, `expected rejection for ${JSON.stringify(dangerous)}`).toBeGreaterThan(0);
     }
