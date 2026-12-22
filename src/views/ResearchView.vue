@@ -11,6 +11,7 @@ import ModelDriftBanner from "../components/ModelDriftBanner.vue";
 import ModelSelector from "../components/ModelSelector.vue";
 import type { ChatMessage } from "../types/chat";
 import { generateId, formatTimestamp } from "../utils/ids";
+import BreathMark from "../components/BreathMark.vue";
 
 type ResearchThread = {
   id: string;
@@ -403,7 +404,7 @@ const workflowNotes = [
             />
           </div>
           <div class="flex items-center justify-between">
-            <button class="btn-primary" type="button" :disabled="activeThread?.isResearching" @click="submitPrompt">Start Research</button>
+            <button class="btn-primary" type="button" :disabled="activeThread?.isResearching" @click="submitPrompt"><BreathMark v-if="activeThread?.isResearching" />Start Research</button>
             <span class="text-xs text-[var(--primary-500)]">
               Verify AI-generated research notes against primary legal sources before relying on them.
             </span>

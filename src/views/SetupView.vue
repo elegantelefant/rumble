@@ -12,6 +12,7 @@ import { setupVerified } from "../router";
 // reachable -- so it reads the local state directly rather than the current
 // (possibly still-unread) backend mode.
 import { CONFIDENTIALITY } from "../composables/backendMode";
+import BreathMark from "../components/BreathMark.vue";
 
 type SetupState = "checking" | "no-service" | "no-ollama" | "no-models" | "model-error" | "ready";
 
@@ -184,7 +185,7 @@ onMounted(checkStatus);
         v-if="state === 'checking'"
         class="rounded-xl border border-[var(--primary-200)] bg-[var(--card)] p-8 text-center shadow-sm"
       >
-        <div class="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-[var(--primary-200)] border-t-[var(--accent-500)]" />
+        <BreathMark size="md" class="mx-auto mb-4" />
         <p class="text-[var(--primary-600)]">Checking your setup...</p>
       </div>
 

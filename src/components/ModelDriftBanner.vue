@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import { AlertTriangle, Check, Copy, RefreshCw, X } from "lucide-vue-next";
 import { useModels, type ModelAdvisory } from "../composables/models";
+import BreathMark from "./BreathMark.vue";
 
 const DEFAULT_PULL_COMMAND = "ollama pull qwen3:8b";
 const COPIED_RESET_MS = 2000;
@@ -149,9 +150,10 @@ onBeforeUnmount(clearCopiedTimer);
               class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] transition hover:bg-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-50"
               @click="handleRefresh"
             >
+              <BreathMark v-if="isLoading" />
               <RefreshCw
+                v-else
                 class="h-3.5 w-3.5 text-[var(--primary-600)]"
-                :class="{ 'animate-spin': isLoading }"
                 aria-hidden="true"
               />
               <span>{{ isLoading ? "Refreshing..." : "Refresh models" }}</span>

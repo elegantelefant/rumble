@@ -17,6 +17,7 @@ import { formatSize } from "../utils";
 import type { ReviewResponse } from "../api/models/reviewResponse";
 import type { ReviewIssue } from "../api/models/reviewIssue";
 import type { ReviewIssueKind } from "../api/models/reviewIssueKind";
+import BreathMark from "../components/BreathMark.vue";
 
 const toasts = useToast();
 const router = useRouter();
@@ -37,7 +38,7 @@ watch(
 
 // Only local (Ollama) mode keeps a document local; BYOK and Premium
 // send its text to a provider for review. Read the same mode as TopBar's pill
-// and make no claim until it is known — including when reading it fails.
+// and make no claim until it is known, including when reading it fails.
 // Shared rather than read on mount: this view is kept alive, so a mount-time
 // read would go stale after a switch in Settings.
 const confidentiality = computed(() => CONFIDENTIALITY[confidentialityOf(backendMode.value)]);
@@ -235,7 +236,7 @@ function handleInputChange(event: Event) {
   const input = event.target as HTMLInputElement | null;
   handleFiles(input?.files ?? null);
   // Reset so picking the identical file again still changes the input's
-  // value and fires `change` — otherwise the browser never re-fires it.
+  // value and fires `change`; otherwise the browser never re-fires it.
   if (input) input.value = "";
 }
 
@@ -709,7 +710,7 @@ const workflowSteps = [
                 }}
               </span>
               <span v-if="isSyncingBackend" class="flex items-center gap-2 text-xs text-[var(--primary-500)]">
-                <span class="spinner"></span> Syncing with backend...
+                <BreathMark /> Syncing with backend...
               </span>
             </div>
           </header>

@@ -173,6 +173,24 @@ describe("ModelDriftBanner", () => {
     expect(wrapper.find('[data-testid="model-drift-banner"]').exists()).toBe(false);
   });
 
+  it("renders BreathMark instead of spinning refresh icon while loading", () => {
+    const wrapper = mount(ModelDriftBanner, {
+      props: {
+        advisory: {
+          kind: "outdated_or_small",
+          message: "Pull qwen3:8b.",
+          pull_command: "ollama pull qwen3:8b",
+        },
+        loading: true,
+      },
+    });
+
+    const button = wrapper.get('[data-testid="model-drift-refresh"]');
+    expect((button.element as HTMLButtonElement).disabled).toBe(true);
+    expect(button.find('[data-test="breath-mark"]').exists()).toBe(true);
+    expect(button.text()).toContain("Refreshing...");
+  });
+
   it("contains zero em dashes in component source", () => {
     const source = readFileSync("src/components/ModelDriftBanner.vue", "utf8");
     expect(source).not.toContain("\u2014");
