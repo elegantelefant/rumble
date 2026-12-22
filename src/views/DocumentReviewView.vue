@@ -2,10 +2,11 @@
 defineOptions({ name: "DocumentReviewView" });
 import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { invoke } from "@tauri-apps/api/core";
 import sampleNda from "../assets/sample-nda.txt?raw";
 import { backendRegistry } from "../modules/backend/backendClient";
-import { createChat, createReviewJob, extractDocument, getChat, listReviewSessions, seedContext, streamMessage, waitForJob } from "../api/sidecar";
-import type { ReviewFile, SavedReviewSession } from "../api/sidecar";
+import { createChat, createReviewJob, exportReviewDocx, extractDocument, getChat, listReviewSessions, seedContext, streamMessage, waitForJob } from "../api/sidecar";
+import type { ReviewDocxExportResult, ReviewFile, SavedReviewSession } from "../api/sidecar";
 import { useToast } from "../composables/toast";
 import { backendMode, CONFIDENTIALITY, confidentialityOf, loadBackendMode } from "../composables/backendMode";
 import { useModels } from "../composables/models";
@@ -52,6 +53,12 @@ type ReviewStatus = "idle" | "running" | "ready";
 
 type UploadedFile = ReviewFile;
 
+type ExportSummary = {
+  commentsAdded: number;
+  anchoredCount: number;
+  fallbackCount: number;
+};
+
 type ReviewSession = {
   file: UploadedFile;
   messages: ChatMessage[];
@@ -61,12 +68,18 @@ type ReviewSession = {
   chatId: string | null;
   fileText: string;
   reviewJobId?: string;
+  issues?: ReviewIssue[];
+  hasSourceDocx?: boolean;
+  exportedComments?: ExportSummary | null;
   hydrated?: boolean;
   hydrating?: boolean;
   chatReady?: boolean;
   chatPending?: boolean;
   chatError?: string;
 };
+
+// Keep raw .docx bytes outside Vue's reactive proxy so large binaries are never deeply wrapped.
+const sessionDocxBytes = new Map<string, Uint8Array>();
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const customPrompt = ref("");
@@ -75,6 +88,9 @@ const syncingCount = ref(0);
 const isSyncingBackend = computed(() => syncingCount.value > 0);
 const sendingCount = ref(0);
 const isSending = computed(() => sendingCount.value > 0);
+const isExportingDocx = ref(false);
+const isOpeningWord = ref(false);
+const lastExportedSessionId = ref<string | null>(null);
 const IS_DEV_BUILD = import.meta.env.DEV;
 const showApiDocs = ref(false);
 
@@ -122,6 +138,10 @@ async function loadReviewSessions() {
     const uploadingInFlight = existing.reviewStatus === "running" && !existing.reviewJobId;
     if (!uploadingInFlight) {
       delete sessions.value[fileId];
+      sessionDocxBytes.delete(fileId);
+      if (lastExportedSessionId.value === fileId) {
+        lastExportedSessionId.value = null;
+      }
       if (activeSessionId.value === fileId) {
         activeSessionId.value = null;
       }
@@ -171,6 +191,10 @@ function triggerFilePicker() {
   fileInputRef.value?.click();
 }
 
+function isDocxFilename(name: string): boolean {
+  return /\.docx$/i.test(name.trim());
+}
+
 async function registerFile(file: File, isSample = false) {
   let fileText: string;
   try {
@@ -185,6 +209,15 @@ async function registerFile(file: File, isSample = false) {
     return;
   }
 
+  let sourceDocx: Uint8Array | null = null;
+  if (isDocxFilename(file.name)) {
+    try {
+      sourceDocx = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      sourceDocx = null;
+    }
+  }
+
   const id = generateId();
   const details: UploadedFile = {
     id,
@@ -195,6 +228,10 @@ async function registerFile(file: File, isSample = false) {
     isSample,
   };
 
+  if (sourceDocx) {
+    sessionDocxBytes.set(id, sourceDocx);
+  }
+
   sessions.value[id] = {
     file: details,
     reviewStatus: "idle",
@@ -203,6 +240,8 @@ async function registerFile(file: File, isSample = false) {
     messages: [],
     chatId: null,
     fileText,
+    hasSourceDocx: sourceDocx !== null,
+    exportedComments: null,
     hydrated: true,
   };
 
@@ -364,6 +403,7 @@ async function queueInitialReview(file: UploadedFile, fileText: string, savedJob
     const issues = payload?.issues ?? [];
 
     session.summary = summary;
+    session.issues = issues;
 
     // Build assistant messages from the review result
     if (summary) {
@@ -498,6 +538,107 @@ async function askQuestion() {
     toasts.addToast(`Failed to get a response: ${reason}`, "error");
   } finally {
     sendingCount.value--;
+  }
+}
+
+const canExportMarginComments = computed(() => {
+  const session = activeSession.value;
+  if (!session || isExportingDocx.value) return false;
+  return (
+    isDocxFilename(session.file.name) &&
+    session.reviewStatus === "ready" &&
+    Boolean(session.hasSourceDocx) &&
+    Boolean(session.reviewJobId || session.issues)
+  );
+});
+
+const exportDisabledReason = computed(() => {
+  const session = activeSession.value;
+  if (!session) return "";
+  if (!isDocxFilename(session.file.name)) {
+    return "Margin comments export is available for Word (.docx) files only.";
+  }
+  if (session.reviewStatus !== "ready") {
+    return "Available once the initial review is complete.";
+  }
+  if (!session.hasSourceDocx) {
+    return "Re-upload this .docx file to export margin comments (original Word files are kept in memory for the current session only).";
+  }
+  return "";
+});
+
+const canOpenExportedDocx = computed(() => {
+  const session = activeSession.value;
+  return Boolean(
+    session &&
+      lastExportedSessionId.value === session.file.id &&
+      session.exportedComments,
+  );
+});
+
+function formatExportSummary(summary: ExportSummary): string {
+  const { commentsAdded, anchoredCount, fallbackCount } = summary;
+  if (commentsAdded === 0) {
+    return "Exported Word copy with 0 margin comments (no findings to annotate).";
+  }
+  const word = commentsAdded === 1 ? "comment" : "comments";
+  if (fallbackCount === 0) {
+    return `Exported ${commentsAdded} margin ${word} (${anchoredCount}/${commentsAdded} anchored).`;
+  }
+  return `Exported ${commentsAdded} margin ${word} (${anchoredCount}/${commentsAdded} anchored, ${fallbackCount} at start of document).`;
+}
+
+async function exportMarginComments() {
+  const session = activeSession.value;
+  if (!session || isExportingDocx.value) return;
+  if (!isDocxFilename(session.file.name)) {
+    toasts.addToast("Margin comments export is available for Word (.docx) files only.", "info");
+    return;
+  }
+  if (session.reviewStatus !== "ready") {
+    toasts.addToast("Wait for the initial review to finish before exporting.", "info");
+    return;
+  }
+  const sourceBytes = sessionDocxBytes.get(session.file.id);
+  if (!sourceBytes) {
+    toasts.addToast("Re-upload this .docx file to export margin comments.", "info");
+    return;
+  }
+
+  isExportingDocx.value = true;
+  try {
+    const result: ReviewDocxExportResult = await exportReviewDocx({
+      filename: session.file.name,
+      bytes: sourceBytes,
+      ...(session.reviewJobId ? { jobId: session.reviewJobId } : { findings: session.issues ?? [] }),
+    });
+    if (result.saved) {
+      session.exportedComments = {
+        commentsAdded: result.commentsAdded,
+        anchoredCount: result.anchoredCount,
+        fallbackCount: result.fallbackCount,
+      };
+      lastExportedSessionId.value = session.file.id;
+      toasts.addToast(formatExportSummary(session.exportedComments), "success");
+    }
+  } catch (error) {
+    const message = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+    toasts.addToast(message, "error");
+  } finally {
+    isExportingDocx.value = false;
+  }
+}
+
+async function openExportedWord() {
+  if (!canOpenExportedDocx.value || isOpeningWord.value) return;
+  isOpeningWord.value = true;
+  try {
+    await invoke("open_exported_docx");
+  } catch (error) {
+    const message = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+    toasts.addToast(message, "error");
+  } finally {
+    isOpeningWord.value = false;
   }
 }
 
@@ -714,6 +855,47 @@ const workflowSteps = [
               </span>
             </div>
           </header>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--primary-200)] bg-[var(--primary-50)] px-3 py-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="export-margin-comments"
+                class="btn-secondary text-xs"
+                :disabled="!canExportMarginComments"
+                :title="exportDisabledReason || undefined"
+                @click="exportMarginComments"
+              >
+                <span v-if="!isExportingDocx">Export with Margin Comments</span>
+                <span v-else class="flex items-center gap-2"><BreathMark />Exporting…</span>
+              </button>
+              <button
+                v-if="canOpenExportedDocx"
+                type="button"
+                data-testid="open-in-word"
+                class="btn-secondary text-xs"
+                :disabled="isOpeningWord"
+                @click="openExportedWord"
+              >
+                Open in Word
+              </button>
+            </div>
+            <p
+              v-if="activeSession.exportedComments"
+              role="status"
+              data-testid="review-export-status"
+              class="text-xs text-[var(--primary-600)]"
+            >
+              {{ formatExportSummary(activeSession.exportedComments) }}
+            </p>
+            <p
+              v-else-if="exportDisabledReason"
+              data-testid="review-export-hint"
+              class="text-xs text-[var(--primary-500)]"
+            >
+              {{ exportDisabledReason }}
+            </p>
+          </div>
 
           <p v-if="activeSession.reviewStatus === 'running' && activeSession.elapsedMs >= 60_000" role="status" class="body-muted">
             Still working, about {{ Math.floor(activeSession.elapsedMs / 60_000) }} min so far.
