@@ -229,7 +229,7 @@ const newSecret = reactive({
 });
 
 const workspaceStorage = reactive({
-  templatesPath: "~/Documents/LegalTemplates",
+  templatesPath: "",
 });
 
 const workspacePath = ref("");
@@ -571,13 +571,13 @@ const selectedProviderDetails = computed(() =>
           <p class="text-xs text-[var(--primary-500)]">
             Document Draft lists the .docx, .pdf, .txt and .md files in this folder beside its built-in templates.
             To share templates with your team, choose a folder your firm syncs (OneDrive, SharePoint or Google Drive),
-            make it available offline, and save settings.
+            make it available offline. Browse saves the selected folder immediately.
           </p>
         </div>
         <label class="text-sm font-medium text-[var(--primary-700)]">
           Templates folder
           <div class="mt-1 flex gap-2">
-            <input v-model="workspaceStorage.templatesPath" class="input" />
+            <input :value="workspaceStorage.templatesPath" class="input" placeholder="No folder selected" readonly />
             <button class="btn-secondary" type="button" @click="pickTemplatesFolder">Browse</button>
           </div>
         </label>

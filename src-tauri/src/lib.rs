@@ -54,7 +54,7 @@ fn install_panic_hook() {
     }));
 }
 
-fn log_sidecar_stderr(bytes: &[u8], secret: &str, db_key: &str) {
+fn log_sidecar_stderr(bytes: &[u8], secret: &str, db_key: &str, byok_key: &str) {
     let line = String::from_utf8_lossy(bytes);
     let safe = if secret.is_empty() {
         line.into_owned()
@@ -65,6 +65,11 @@ fn log_sidecar_stderr(bytes: &[u8], secret: &str, db_key: &str) {
         safe
     } else {
         safe.replace(db_key, "[REDACTED]")
+    };
+    let safe = if byok_key.is_empty() {
+        safe
+    } else {
+        safe.replace(byok_key, "[REDACTED]")
     };
     log::info!("[sidecar] {}", safe.trim());
 }
@@ -1245,6 +1250,8 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
         BackendMode::Byok => read_api_key(BYOK_KEY_PROVIDER)?,
         _ => None,
     };
+    // Keep the exact key handed to this process, even if the keychain changes later.
+    let byok_key_for_redaction = Zeroizing::new(byok_key.clone().unwrap_or_default());
     let mode_env = sidecar_mode_env(&mode, byok_key)?;
     let local_env = startup_local_config_env(settings_path(app).and_then(|path| read_settings(&path)));
 
@@ -1333,7 +1340,7 @@ fn start_sidecar(app: &AppHandle) -> Result<(), String> {
                     }
                 }
                 CommandEvent::Stderr(line_bytes) => {
-                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key.key);
+                    log_sidecar_stderr(&line_bytes, &secret_clone, &db_key.key, &byok_key_for_redaction);
                 }
                 CommandEvent::Terminated(payload) => {
                     log::info!(
@@ -1735,18 +1742,19 @@ fn resolve_tray_icon(app: &AppHandle) -> Option<Image<'static>> {
 /// partial file. On failure before the rename, the temp file is removed and
 /// `dest` is left untouched. On Unix the directory is synced after the rename;
 /// if that sync fails, an error is returned but `dest` already holds the new file.
+/// On Unix both the temporary file and the final file are owner-only (0600).
 fn write_atomically(
     dest: &Path,
     write: impl FnOnce(&std::fs::File) -> Result<(), String>,
 ) -> Result<(), String> {
-    write_atomically_with(dest, std::fs::OpenOptions::new(), write)
+    write_secret_atomically(dest, write)
 }
 
 /// Readable by its owner only (0600) on Unix from the moment the temp file exists.
 #[cfg(unix)]
 const SECRET_FILE_MODE: u32 = 0o600;
 
-/// `write_atomically` for a file holding key material.
+/// Explicit owner-only writer, also used by general atomic writes.
 fn write_secret_atomically(
     dest: &Path,
     write: impl FnOnce(&std::fs::File) -> Result<(), String>,
@@ -1852,7 +1860,21 @@ async fn pick_templates_folder(app: AppHandle) -> Result<Option<String>, String>
     let path = path
         .into_path()
         .map_err(|e| format!("invalid templates folder path: {}", e))?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    persist_templates_folder(&settings_path(&app)?, &path).map(Some)
+}
+
+/// Only the native picker may authorize a new templates folder. Preserve other
+/// settings and report success only after the selected path is on disk.
+fn persist_templates_folder(settings_file: &Path, folder: &Path) -> Result<String, String> {
+    let mut settings = read_settings(settings_file)?.unwrap_or_default();
+    let workspace = settings.entry("workspace").or_insert_with(|| serde_json::json!({}));
+    if !workspace.is_object() {
+        *workspace = serde_json::json!({});
+    }
+    let folder = folder.to_string_lossy().into_owned();
+    workspace["templatesPath"] = serde_json::Value::String(folder.clone());
+    write_settings(settings_file, &settings)?;
+    Ok(folder)
 }
 
 /// Lives in app_local_data_dir, not app_data_dir: on Windows the latter is the
@@ -1899,7 +1921,7 @@ fn read_settings(path: &Path) -> Result<Option<Settings>, String> {
 /// Writes `incoming` over the stored file's top-level groups, so groups this
 /// caller doesn't send survive. A corrupt file is renamed aside first and its
 /// new path returned, so a save never destroys what it couldn't read.
-fn save_settings_to(path: &Path, incoming: Settings) -> Result<Option<PathBuf>, String> {
+fn save_settings_to(path: &Path, mut incoming: Settings) -> Result<Option<PathBuf>, String> {
     let context = |e: String| format!("couldn't save settings to {}: {}", path.display(), e);
     let (mut settings, aside) = match read_stored_settings(path).map_err(context)? {
         StoredSettings::Missing => (Settings::new(), None),
@@ -1917,6 +1939,21 @@ fn save_settings_to(path: &Path, incoming: Settings) -> Result<Option<PathBuf>, 
             (Settings::new(), Some(aside))
         }
     };
+    // A webview save may carry an old or edited path; only the native picker
+    // can change this authorization. Omission or malformed workspace values
+    // must not clear an existing selection either.
+    if let Some(workspace) = incoming.get_mut("workspace") {
+        let picked = settings.get("workspace").and_then(|w| w.get("templatesPath")).cloned();
+        if picked.is_some() && !workspace.is_object() {
+            *workspace = serde_json::json!({});
+        }
+        if let Some(fields) = workspace.as_object_mut() {
+            fields.remove("templatesPath");
+            if let Some(picked) = picked {
+                fields.insert("templatesPath".into(), picked);
+            }
+        }
+    }
     settings.extend(incoming);
     write_settings(path, &settings)?;
     Ok(aside)
@@ -2358,7 +2395,12 @@ mod tests {
         ).await;
         assert!(result.is_err());
         let db_key = "private-db-key-130";
-        log_sidecar_stderr(format!("INFO sidecar started {secret} {db_key}").as_bytes(), secret, db_key);
+        let byok_key = "test-byok-credential-261";
+        log_sidecar_stderr(
+            format!("INFO sidecar started {secret} {db_key} BYOK_API_KEY={byok_key} {byok_key}").as_bytes(),
+            secret, db_key, byok_key,
+        );
+        log_sidecar_stderr(b"INFO local sidecar started", "", "", "");
         log::logger().flush();
         logger.0.lock().unwrap().take();
         let logged = std::fs::read_to_string(&path).unwrap();
@@ -2367,6 +2409,9 @@ mod tests {
         assert!(!logged.contains(private_text), "request/response body reached the log");
         assert!(!logged.contains(secret), "sidecar secret reached the log");
         assert!(!logged.contains(db_key), "database key reached the log");
+        assert!(logged.contains("BYOK_API_KEY=[REDACTED] [REDACTED]"));
+        assert!(!logged.contains(byok_key), "BYOK API key reached the log");
+        assert!(logged.contains("INFO local sidecar started"));
     }
 
     fn make_state(mode: BackendMode, port: Option<u16>) -> AppState {
@@ -3003,6 +3048,91 @@ mod tests {
         save_settings_to(&path, sample_settings()).unwrap();
 
         assert_eq!(read_settings(&path).unwrap(), Some(sample_settings()));
+    }
+
+    #[test]
+    fn picked_templates_folder_is_persisted_without_losing_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(&dir.path().join("new-settings"));
+        let picked = Path::new("/firm/picked");
+        assert_eq!(persist_templates_folder(&path, picked).unwrap(), "/firm/picked");
+        assert_eq!(read_settings(&path).unwrap(), Some(settings_with_templates_path("/firm/picked")));
+
+        let existing = settings_of(serde_json::json!({
+            "workspace": {"templatesPath": "/firm/old", "legacyFlag": true},
+            "localConfig": {"model": "llama3.2"},
+            "backendMode": "ollama",
+        }));
+        write_settings(&path, &existing).unwrap();
+        persist_templates_folder(&path, picked).unwrap();
+        let mut expected = existing.clone();
+        expected["workspace"]["templatesPath"] = serde_json::json!("/firm/picked");
+        assert_eq!(read_settings(&path).unwrap(), Some(expected));
+        save_settings_to(&path, existing).unwrap();
+        assert_eq!(read_settings(&path).unwrap().unwrap()["workspace"]["templatesPath"], "/firm/picked");
+    }
+
+    #[test]
+    fn picked_templates_folder_reports_persistence_failure_without_overwriting_corrupt_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+        std::fs::write(&path, b"{not json").unwrap();
+        assert!(persist_templates_folder(&path, Path::new("/firm/picked")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{not json");
+    }
+
+    #[test]
+    fn settings_save_cannot_overwrite_or_clear_the_picked_templates_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+        let original = settings_of(serde_json::json!({
+            "workspace": {"templatesPath": "/firm/chosen", "legacyFlag": true},
+            "backendMode": "ollama",
+        }));
+        for workspace in [
+            serde_json::json!({"templatesPath": "/unselected", "briefcases": []}),
+            serde_json::json!({"templatesPath": null}),
+            serde_json::json!({}),
+            serde_json::json!(null),
+            serde_json::json!("/unselected"),
+        ] {
+            write_settings(&path, &original).unwrap();
+            save_settings_to(&path, settings_of(serde_json::json!({
+                "workspace": workspace,
+                "localConfig": {"model": "llama3.2"},
+            }))).unwrap();
+            let stored = read_settings(&path).unwrap().unwrap();
+            assert_eq!(stored["workspace"]["templatesPath"], "/firm/chosen");
+            assert_eq!(stored["localConfig"]["model"], "llama3.2");
+            assert_eq!(stored["backendMode"], "ollama");
+            assert!(stored["workspace"].get("legacyFlag").is_none());
+        }
+    }
+
+    #[test]
+    fn settings_save_cannot_set_an_unpicked_templates_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+        save_settings_to(&path, settings_with_templates_path("/unselected")).unwrap();
+        let stored = read_settings(&path).unwrap().unwrap();
+        assert!(stored["workspace"].get("templatesPath").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_files_are_private_on_creation_and_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_path_in(dir.path());
+        save_settings_to(&path, sample_settings()).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        save_settings_to(&path, sample_settings()).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        write_atomically(&path, |file| {
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+            Ok(())
+        }).unwrap();
     }
 
     #[test]

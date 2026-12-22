@@ -58,22 +58,25 @@ describe("SettingsView templates folder picker", () => {
     return wrapper
   }
 
-  it("shows a picked path in the templates input", async () => {
+  it("shows a picked path in a read-only templates input", async () => {
     const wrapper = await browse(async () => "/firm/templates")
     expect((wrapper.find("input").element as HTMLInputElement).value).toBe("/firm/templates")
+    expect(wrapper.find("input").attributes("readonly")).toBeDefined()
+    expect(wrapper.text()).toContain("Browse saves the selected folder immediately.")
+    expect(wrapper.text()).not.toContain("and save settings")
     expect(mockAddToast).not.toHaveBeenCalled()
   })
 
   it("leaves the templates path unchanged when cancelled", async () => {
     const wrapper = await browse(async () => null)
-    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("~/Documents/LegalTemplates")
+    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
     expect(mockAddToast).not.toHaveBeenCalled()
   })
 
   it("shows a rejected string as an error toast", async () => {
     const wrapper = await browse(async () => { throw "folder picker unavailable" })
     expect(mockAddToast).toHaveBeenCalledWith("folder picker unavailable", "error")
-    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("~/Documents/LegalTemplates")
+    expect((wrapper.find("input").element as HTMLInputElement).value).toBe("")
   })
 })
 
@@ -377,7 +380,7 @@ describe("SettingsView", () => {
       })
       const wrapper = await mountAndLoad()
       await submit(wrapper)
-      expect(savedPayload().workspace.templatesPath).toBe("~/Documents/LegalTemplates")
+      expect(savedPayload().workspace.templatesPath).toBe("")
       expect(savedPayload().localConfig.port).toBe("11434")
     })
 
@@ -400,7 +403,29 @@ describe("SettingsView", () => {
       const wrapper = await mountAndLoad()
       await submit(wrapper)
       expect(mockAddToast).not.toHaveBeenCalledWith(expect.anything(), "error")
-      expect(savedPayload().workspace).toEqual({ templatesPath: "~/Documents/LegalTemplates" })
+      expect(savedPayload().workspace).toEqual({ templatesPath: "" })
+    })
+
+    it.each([null, { workspace: {} }])("shows no selected templates folder before and after saving and reopening: %j", async (stored) => {
+      mockCommands({ load_settings: () => stored, save_settings: () => null })
+      const wrapper = await mountAndLoad()
+      await openTab(wrapper, "Templates")
+      const input = wrapper.get("input")
+      expect((input.element as HTMLInputElement).value).toBe("")
+      expect(input.attributes("readonly")).toBeDefined()
+      expect(input.attributes("placeholder")).toBe("No folder selected")
+      await submit(wrapper)
+      expect(savedPayload().workspace.templatesPath).toBe("")
+      expect((input.element as HTMLInputElement).value).toBe("")
+      expect(mockAddToast).toHaveBeenCalledWith("Settings saved on this device.", "success")
+      wrapper.unmount()
+
+      const reopened = await mountAndLoad()
+      await openTab(reopened, "Templates")
+      expect((reopened.get("input").element as HTMLInputElement).value).toBe("")
+      expect(reopened.get("input").attributes("placeholder")).toBe("No folder selected")
+      expect(invoke).not.toHaveBeenCalledWith("pick_templates_folder")
+      reopened.unmount()
     })
 
     it("keeps defaults and reports the error when saved settings can't be loaded", async () => {
@@ -411,7 +436,7 @@ describe("SettingsView", () => {
         "error",
       )
       await openTab(wrapper, "Templates")
-      expect(inputByValue(wrapper, "~/Documents/LegalTemplates")).toBeDefined()
+      expect(inputByValue(wrapper, "")).toBeDefined()
     })
 
     it("unlocks the form after a failed load", async () => {
@@ -468,11 +493,12 @@ describe("SettingsView", () => {
       expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "save_settings")).toBe(false)
     })
 
-    it("saves active settings groups without dead appearanceSettings, including unsaved edits", async () => {
-      mockCommands({ load_settings: () => saved, save_settings: () => null })
+    it("saves active settings groups after choosing a templates folder", async () => {
+      mockCommands({ load_settings: () => saved, save_settings: () => null, pick_templates_folder: () => "/firm/updated-templates" })
       const wrapper = await mountAndLoad()
       await openTab(wrapper, "Templates")
-      await wrapper.find("input").setValue("/firm/updated-templates")
+      await wrapper.findAll("button").find((b) => b.text() === "Browse")!.trigger("click")
+      await vi.advanceTimersByTimeAsync(0)
       await submit(wrapper)
       const settings = savedPayload()
       expect(Object.keys(settings).sort()).toEqual(["localConfig", "workspace"])
@@ -558,6 +584,7 @@ describe("SettingsView", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "openai" })
     expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "anthropic" })
+    expect(wrapper.findAll("button").filter((b) => b.text() === "Remove")).toHaveLength(1)
     expect(wrapper.text()).toContain("OpenAI")
   })
 
