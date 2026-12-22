@@ -2161,7 +2161,7 @@ pub fn run() {
                 let tray = TrayIconBuilder::new()
                     .icon(icon)
                     .icon_as_template(false)
-                    .tooltip("rumble")
+                    .tooltip("Elefant - Rumble")
                     .menu(&menu)
                     .on_menu_event(|app, event| {
                         dispatch_tray_action(

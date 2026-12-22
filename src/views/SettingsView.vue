@@ -485,7 +485,7 @@ const selectedProviderDetails = computed(() =>
 
         <fieldset class="space-y-2">
           <legend class="text-base font-semibold">Local runtime configuration</legend>
-          <p class="text-xs text-[var(--primary-500)]">Saved host, port and model apply when Rumble next starts. Use a loopback address to keep processing on this device.</p>
+          <p class="text-xs text-[var(--primary-500)]">Saved host, port and model apply when Rumble next starts. Host must be a loopback address (for example, http://127.0.0.1 or http://localhost).</p>
           <div class="grid gap-2 md:grid-cols-3">
             <label class="text-sm">Host<input v-model="localConfig.host" class="input" placeholder="http://127.0.0.1" /></label>
             <label class="text-sm">Port<input v-model="localConfig.port" class="input" placeholder="11434" /></label>

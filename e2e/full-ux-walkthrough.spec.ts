@@ -393,6 +393,7 @@ test.describe("6. Research Assistant", () => {
 
   test("6g. switch between threads", async ({ page }) => {
     await page.getByRole("button", { name: "New Thread" }).click();
+    await page.locator("#research-question").fill("First matter draft");
     await page.getByRole("button", { name: "New Thread" }).click();
     const second = page.locator("main aside li").nth(1).getByRole("button");
     await second.click();

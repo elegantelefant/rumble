@@ -175,6 +175,7 @@ it("wires Show Hide and Quit tray actions to the main window and app exit", asyn
     expect(host).toContain(`MenuItem::with_id(app, "${id}", "${label}", true, None::<&str>)`)
   }
   expect(host).toContain('Menu::with_items(app, &[&show, &hide, &quit])')
+  expect(host).toContain('.tooltip("Elefant - Rumble")')
   expect(host).toContain('.menu(&menu)')
   expect(host).toMatch(/dispatch_tray_action\(\s*event.id.as_ref\(\),\s*\|\| focus_main_window\(app\),/)
   expect(host).toMatch(/\|\| \{\s*if let Some\(window\) = app.get_webview_window\(MAIN_WINDOW_LABEL\) \{\s*let _ = window.hide\(\)/)
