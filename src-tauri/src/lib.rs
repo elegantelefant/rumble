@@ -16,12 +16,12 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_opener::OpenerExt;
-use docx_rs::{Docx, Paragraph, Run};
 use percent_encoding::percent_decode_str;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod docx_export;
 mod keywrap;
 #[cfg_attr(not(test), allow(dead_code))]
 mod sync_crypto;
@@ -116,6 +116,9 @@ struct AppState {
     /// Why no sidecar is serving, once that is known: it refused to start or it exited.
     /// Cleared when a sidecar is spawned. Without it and without a port, one is starting.
     sidecar_failure: Mutex<Option<String>>,
+    /// Host-pinned path of the last `.docx` written by `export_draft_docx` in this session.
+    /// `open_exported_docx` reads only this path, so the webview can never open arbitrary files.
+    last_exported_docx: Mutex<Option<PathBuf>>,
     secret: String,
 }
 
@@ -2005,20 +2008,64 @@ fn write_atomically_with(
     Ok(())
 }
 
+fn record_exported_docx(state: &AppState, path: PathBuf) {
+    *state
+        .last_exported_docx
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(path);
+}
+
+fn validate_exported_docx_path(path: &Path) -> Result<(), String> {
+    let is_docx = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"));
+    if !is_docx {
+        return Err("Only exported Word (.docx) documents can be opened.".to_string());
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            "The exported Word document could not be found. Export it again to open it.".to_string()
+        }
+        _ => format!("Couldn't access the exported Word document: {}", e),
+    })?;
+    if !meta.is_file() {
+        return Err("The exported Word document path is not a regular file.".to_string());
+    }
+    Ok(())
+}
+
+fn resolve_exported_docx_for_open(state: &AppState) -> Result<PathBuf, String> {
+    let path = state
+        .last_exported_docx
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .ok_or_else(|| "Export a draft to Word before opening it.".to_string())?;
+    validate_exported_docx_path(&path)?;
+    Ok(path)
+}
+
 #[tauri::command]
 /// Returns Ok(true) when a file was written, Ok(false) when the user cancelled
-/// the save dialog. The caller needs to tell those apart — reporting success for
+/// the save dialog. The caller needs to tell those apart -- reporting success for
 /// a cancelled save means toasting "exported" for a file that never existed.
-async fn export_draft_docx(app: AppHandle, text: String) -> Result<bool, String> {
+async fn export_draft_docx(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+    title: Option<String>,
+) -> Result<bool, String> {
+    let default_name = docx_export::suggested_docx_filename(title.as_deref(), &text);
     let path = app
         .dialog()
         .file()
         .add_filter("Word Document", &["docx"])
-        .set_file_name("draft.docx")
+        .set_file_name(&default_name)
         .blocking_save_file();
 
     let Some(path) = path else {
-        // User cancelled the dialog — not an error, but not a write either.
+        // User cancelled the dialog -- not an error, but not a write either.
         return Ok(false);
     };
 
@@ -2026,23 +2073,25 @@ async fn export_draft_docx(app: AppHandle, text: String) -> Result<bool, String>
         .into_path()
         .map_err(|e| format!("invalid save path: {}", e))?;
 
-    write_atomically(&path, |file| {
-        let mut docx = Docx::new();
-        for line in text.lines() {
-            let paragraph = if line.trim().is_empty() {
-                Paragraph::new()
-            } else {
-                Paragraph::new().add_run(Run::new().add_text(line))
-            };
-            docx = docx.add_paragraph(paragraph);
-        }
-
-        docx.build()
-            .pack(file)
+    let bytes = docx_export::markdown_to_docx_bytes(&text)?;
+    write_atomically(&path, |mut file| {
+        std::io::Write::write_all(&mut file, &bytes)
             .map_err(|e| format!("failed to write docx: {}", e))
     })?;
 
+    record_exported_docx(&state, path);
     Ok(true)
+}
+
+#[tauri::command]
+/// Opens only the last `.docx` file written by `export_draft_docx` in this
+/// session via the system default handler. Takes no path from the webview, so
+/// arbitrary paths can never be opened.
+fn open_exported_docx(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let path = resolve_exported_docx_for_open(&state)?;
+    app.opener()
+        .open_path(path.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| format!("Couldn't open the exported Word document: {}", e))
 }
 
 // --- Settings ---
@@ -2468,6 +2517,7 @@ pub fn run() {
             sidecar_child: Mutex::new(None),
             sidecar_generation: Mutex::new(0),
             sidecar_failure: Mutex::new(None),
+            last_exported_docx: Mutex::new(None),
             secret: uuid::Uuid::new_v4().to_string(),
         })
         .setup(|app| {
@@ -2526,6 +2576,7 @@ pub fn run() {
             restart_sidecar,
             // Document export
             export_draft_docx,
+            open_exported_docx,
             // Settings
             pick_templates_folder,
             load_settings,
@@ -2706,6 +2757,7 @@ mod tests {
             sidecar_child: Mutex::new(None),
             sidecar_generation: Mutex::new(0),
             sidecar_failure: Mutex::new(None),
+            last_exported_docx: Mutex::new(None),
             secret: "test-secret".to_string(),
         }
     }
@@ -3307,6 +3359,73 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(std::fs::read(&dest).unwrap(), b"original content");
+    }
+
+    // --- open_exported_docx path pinning ---
+
+    #[test]
+    fn resolve_exported_docx_refuses_when_nothing_exported_in_session() {
+        let state = make_state(BackendMode::Ollama, None);
+        let err = resolve_exported_docx_for_open(&state).unwrap_err();
+        assert!(err.contains("Export a draft to Word"));
+    }
+
+    #[test]
+    fn resolve_exported_docx_allows_only_recorded_existing_docx_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("Employment Agreement.docx");
+        let bytes = docx_export::markdown_to_docx_bytes("# Employment Agreement\n\nBody.").unwrap();
+        std::fs::write(&dest, &bytes).unwrap();
+
+        let state = make_state(BackendMode::Ollama, None);
+        record_exported_docx(&state, dest.clone());
+
+        assert_eq!(resolve_exported_docx_for_open(&state).unwrap(), dest);
+    }
+
+    #[test]
+    fn resolve_exported_docx_rejects_missing_non_docx_and_directory_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = make_state(BackendMode::Ollama, None);
+
+        // Missing file
+        record_exported_docx(&state, dir.path().join("missing.docx"));
+        assert!(resolve_exported_docx_for_open(&state).is_err());
+
+        // Non-.docx file
+        let txt = dir.path().join("notes.txt");
+        std::fs::write(&txt, b"plain").unwrap();
+        record_exported_docx(&state, txt);
+        assert!(resolve_exported_docx_for_open(&state).is_err());
+
+        // Directory masquerading as .docx
+        let fake_dir = dir.path().join("dir.docx");
+        std::fs::create_dir(&fake_dir).unwrap();
+        record_exported_docx(&state, fake_dir);
+        assert!(resolve_exported_docx_for_open(&state).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_exported_docx_rejects_symlink_swapped_after_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.docx");
+        std::fs::write(&target, b"placeholder").unwrap();
+        let link = dir.path().join("exported.docx");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let state = make_state(BackendMode::Ollama, None);
+        record_exported_docx(&state, link);
+        assert!(resolve_exported_docx_for_open(&state).is_err());
+    }
+
+    #[test]
+    fn open_exported_docx_command_takes_no_path_argument_and_is_registered() {
+        let source = include_str!("lib.rs");
+        let start = source.find(concat!("generate_handler", "![")).unwrap();
+        let handlers = &source[start..start + source[start..].find("])").unwrap()];
+        assert!(handlers.contains("open_exported_docx"));
+        assert!(source.contains("fn open_exported_docx(app: AppHandle, state: State<'_, AppState>)"));
     }
 
     // --- settings ---

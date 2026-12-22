@@ -216,7 +216,7 @@ describe("DocumentDraftView export", () => {
     )
   })
 
-  it("calls export_draft_docx with draft text once generated", async () => {
+  it("calls export_draft_docx with draft text and template title once generated", async () => {
     vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-1" } as never)
     vi.mocked(waitForJob).mockResolvedValue({
       status: "completed",
@@ -226,15 +226,71 @@ describe("DocumentDraftView export", () => {
     const wrapper = mountDraft()
     await fillAndGenerate(wrapper)
 
+    expect(wrapper.find('[data-testid="open-in-word"]').exists()).toBe(false)
+
     const buttons = wrapper.findAll("button")
     const exportWordButton = buttons.find((b) => b.text() === "Export to Word")!
     await exportWordButton.trigger("click")
     await flushPromises()
 
-    expect(invoke).toHaveBeenCalledWith("export_draft_docx", { text: "Sample draft text." })
+    expect(invoke).toHaveBeenCalledWith("export_draft_docx", {
+      text: "Sample draft text.",
+      title: "Employment Agreement",
+    })
+    expect(wrapper.find('[data-testid="open-in-word"]').exists()).toBe(true)
   })
 
-  it("does not toast success when the user cancels the save dialog", async () => {
+  it("opens the just-exported document via host-pinned open_exported_docx without passing any path", async () => {
+    vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-1" } as never)
+    vi.mocked(waitForJob).mockResolvedValue({
+      status: "completed",
+      result: { draft: "# Employment Agreement\n\n**Acme Ltd**", warnings: [] },
+    } as never)
+
+    const wrapper = mountDraft()
+    await fillAndGenerate(wrapper)
+
+    const exportWordButton = wrapper.findAll("button").find((b) => b.text() === "Export to Word")!
+    await exportWordButton.trigger("click")
+    await flushPromises()
+
+    vi.mocked(invoke).mockClear()
+    const openWordButton = wrapper.get('[data-testid="open-in-word"]')
+    expect(openWordButton.text()).toBe("Open in Word")
+    await openWordButton.trigger("click")
+    await flushPromises()
+
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(invoke).toHaveBeenCalledWith("open_exported_docx")
+  })
+
+  it("shows error toast when open_exported_docx rejects", async () => {
+    vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-1" } as never)
+    vi.mocked(waitForJob).mockResolvedValue({
+      status: "completed",
+      result: { draft: "Sample draft text.", warnings: [] },
+    } as never)
+
+    const wrapper = mountDraft()
+    await fillAndGenerate(wrapper)
+
+    const exportWordButton = wrapper.findAll("button").find((b) => b.text() === "Export to Word")!
+    await exportWordButton.trigger("click")
+    await flushPromises()
+
+    vi.mocked(invoke).mockRejectedValueOnce("The exported Word document could not be found.")
+    mockAddToast.mockClear()
+
+    await wrapper.get('[data-testid="open-in-word"]').trigger("click")
+    await flushPromises()
+
+    expect(mockAddToast).toHaveBeenCalledWith(
+      "The exported Word document could not be found.",
+      "error",
+    )
+  })
+
+  it("does not toast success or reveal Open in Word when the user cancels the save dialog", async () => {
     vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-1" } as never)
     vi.mocked(waitForJob).mockResolvedValue({
       status: "completed",
@@ -256,6 +312,41 @@ describe("DocumentDraftView export", () => {
       "Draft exported as Word document.",
       "success",
     )
+    expect(wrapper.find('[data-testid="open-in-word"]').exists()).toBe(false)
+  })
+
+  it("hides Open in Word when switching to a different draft from history", async () => {
+    vi.mocked(createDraftJob).mockResolvedValue({ job_id: "job-1" } as never)
+    vi.mocked(waitForJob).mockResolvedValue({
+      status: "completed",
+      result: { draft: "Sample draft text.", warnings: [] },
+    } as never)
+    vi.mocked(listJobs).mockResolvedValue([
+      {
+        id: "job-2",
+        type: "draft",
+        status: "completed",
+        query: "Draft a Non-Disclosure Agreement:",
+        created_at: "2026-12-08T09:00:00+00:00",
+      },
+    ])
+    vi.mocked(getJobResult).mockResolvedValue({
+      id: "job-2",
+      status: "completed",
+      result: { draft: "# Mutual NDA\n\nBody.", warnings: [] },
+    } as never)
+
+    const wrapper = mountDraft()
+    await fillAndGenerate(wrapper)
+
+    const exportWordButton = wrapper.findAll("button").find((b) => b.text() === "Export to Word")!
+    await exportWordButton.trigger("click")
+    await flushPromises()
+    expect(wrapper.find('[data-testid="open-in-word"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="draft-history-item"]').trigger("click")
+    await flushPromises()
+    expect(wrapper.find('[data-testid="open-in-word"]').exists()).toBe(false)
   })
 
   it("shows error toast when export_draft_docx invoke fails", async () => {
@@ -281,11 +372,15 @@ describe("DocumentDraftView export", () => {
     await exportWordButton.trigger("click")
     await flushPromises()
 
-    expect(invoke).toHaveBeenCalledWith("export_draft_docx", { text: "Sample draft text." })
+    expect(invoke).toHaveBeenCalledWith("export_draft_docx", {
+      text: "Sample draft text.",
+      title: "Employment Agreement",
+    })
     expect(mockAddToast).toHaveBeenCalledWith(
       "failed to create file: permission denied",
       "error",
     )
+    expect(wrapper.find('[data-testid="open-in-word"]').exists()).toBe(false)
   })
 })
 

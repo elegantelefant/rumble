@@ -97,6 +97,9 @@ const isGenerating = ref(false);
 const elapsedMs = ref(0);
 const draftResult = ref("");
 const draftWarnings = ref<string[]>([]);
+const activeDraftTitle = ref<string | null>(null);
+const hasExported = ref(false);
+const isOpeningWord = ref(false);
 
 // Drafts made earlier, from the sidecar's job store, so they survive a relaunch.
 const draftHistory = ref<JobResponse[]>([]);
@@ -134,6 +137,8 @@ function showDraft(result: JobResultResponse) {
 async function openDraft(job: JobResponse) {
   try {
     showDraft(await getJobResult(job.id));
+    activeDraftTitle.value = null;
+    hasExported.value = false;
   } catch (error) {
     toasts.addToast(typeof error === "string" ? error : String(error), "error");
   }
@@ -153,6 +158,8 @@ function selectTemplate(id: string) {
 watch(selectedTemplate, () => {
   draftResult.value = "";
   draftWarnings.value = [];
+  activeDraftTitle.value = null;
+  hasExported.value = false;
   Object.keys(formState).forEach((k) => delete formState[k]);
   Object.keys(errors).forEach((k) => delete errors[k]);
   formState.terms = "";
@@ -188,6 +195,8 @@ async function generateDraft() {
   elapsedMs.value = 0;
   draftResult.value = "";
   draftWarnings.value = [];
+  activeDraftTitle.value = null;
+  hasExported.value = false;
   try {
     const fieldSummary = activeFields.value
       .map((f) => `${f.label}: ${formState[f.key] ?? ""}`)
@@ -235,6 +244,7 @@ async function generateDraft() {
     }
 
     showDraft(result);
+    activeDraftTitle.value = activeTemplateName.value;
     void loadDraftHistory();
 
     if (draftResult.value) {
@@ -259,8 +269,12 @@ async function exportDraft() {
   }
 
   try {
-    const wrote = await invoke<boolean>("export_draft_docx", { text: draftResult.value });
+    const payload = activeDraftTitle.value
+      ? { text: draftResult.value, title: activeDraftTitle.value }
+      : { text: draftResult.value };
+    const wrote = await invoke<boolean>("export_draft_docx", payload);
     if (wrote) {
+      hasExported.value = true;
       toasts.addToast("Draft exported as Word document.", "success");
     }
   } catch (error) {
@@ -268,6 +282,20 @@ async function exportDraft() {
     // `instanceof Error` never matches and the specific Rust message is lost.
     const message = typeof error === "string" ? error : String(error);
     toasts.addToast(message, "error");
+  }
+}
+
+async function openExportedDocx() {
+  if (!hasExported.value || isOpeningWord.value) return;
+
+  isOpeningWord.value = true;
+  try {
+    await invoke("open_exported_docx");
+  } catch (error) {
+    const message = typeof error === "string" ? error : String(error);
+    toasts.addToast(message, "error");
+  } finally {
+    isOpeningWord.value = false;
   }
 }
 </script>
@@ -355,6 +383,16 @@ async function exportDraft() {
             <span v-else class="flex items-center gap-2"><span class="spinner"></span>Preparing…</span>
           </button>
           <button class="btn-secondary" @click="exportDraft()">Export to Word</button>
+          <button
+            v-if="hasExported"
+            type="button"
+            data-testid="open-in-word"
+            class="btn-secondary"
+            :disabled="isOpeningWord"
+            @click="openExportedDocx()"
+          >
+            Open in Word
+          </button>
         </div>
 
         <p v-if="isGenerating && elapsedMs >= 60_000" role="status" class="body-muted">
