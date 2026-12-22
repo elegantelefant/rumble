@@ -4,7 +4,7 @@ A private, on-device legal assistant. Document review, drafting, research, and t
 
 Your chats and documents are encrypted on your computer; the key lives in your keychain.
 
-Runs on **macOS** (Apple Silicon only), with unsigned previews for **Windows** and **Linux**.
+Runs on **macOS** (Apple Silicon and Intel), **Windows**, and **Linux** (unsigned preview builds).
 
 **End users:** See [Getting Started](agent_docs/2026-03-05-getting-started.md) for installation and usage.
 **Build maintainers:** See [Installation Guide](agent_docs/2026-03-05-installation-guide.md) for CI/CD and build-from-source.
@@ -23,11 +23,11 @@ Runs on **macOS** (Apple Silicon only), with unsigned previews for **Windows** a
 │  Vue 3 UI    │  Python Sidecar (FastAPI)     │
 │  Tailwind    │  PydanticAI + Ollama          │
 │  Vue Router  │  SQLCipher (aiosqlite)        │
-│  Pinia       │  SSE streaming                │
+│  Composables │  SSE streaming                │
 └──────────────┴───────────────────────────────┘
 ```
 
-- **`src/`** — Vue 3 frontend (TypeScript, Tailwind, Pinia)
+- **`src/`** — Vue 3 frontend (TypeScript, Tailwind, Vue Router)
 - **`src-tauri/src/`** — Rust backend (Tauri v2 commands, tray, sidecar management)
 - **`src-tauri/sidecar/`** — Python FastAPI server (AI, chat, jobs, document processing)
 
@@ -79,7 +79,7 @@ sudo apt-get install -y \
 
 ### Build Distributable
 
-On an Apple Silicon Mac, run from the root of a clean checkout:
+On macOS (Apple Silicon or Intel), run from the root of a clean checkout:
 
 ```bash
 pnpm install
@@ -91,7 +91,7 @@ cd ../..
 pnpm tauri build
 ```
 
-The macOS installer is `src-tauri/target/release/bundle/dmg/Elefant - Rumble_<version>_aarch64.dmg`, where `<version>` is the version in `package.json`.
+The macOS installer is `src-tauri/target/release/bundle/dmg/Elefant - Rumble_<version>_aarch64.dmg` on Apple Silicon (or `Elefant - Rumble_<version>_x64.dmg` on Intel), where `<version>` is the version in `package.json`.
 If `pnpm tauri build` stops at `bundle_dmg.sh`, the `.app` is already built. Rerun with `CI=true pnpm tauri build` to skip the Finder window layout step.
 Builds are unsigned; signing and notarization are tracked in #102.
 

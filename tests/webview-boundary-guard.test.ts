@@ -29,6 +29,12 @@ const BANNED_RULES: readonly BannedRule[] = [
   { name: "WebSocket(", pattern: /\bWebSocket\s*\(/g },
   { name: "v-html", pattern: /\bv-html\b/g },
   { name: "innerHTML", pattern: /\binnerHTML\b/g },
+  { name: "outerHTML", pattern: /\bouterHTML\b/g },
+  { name: "insertAdjacentHTML", pattern: /\binsertAdjacentHTML\b/g },
+  { name: "document.write(", pattern: /\bdocument\.write(?:ln)?\s*\(/g },
+  { name: "eval(", pattern: /\beval\s*\(/g },
+  { name: "new Function", pattern: /\bnew\s+Function\b/g },
+  // Follow-up: ban bare confirm( once TranslationView.vue replaces native confirm() with an in-app dialog.
   {
     name: "window.alert/confirm/prompt",
     pattern: /\b(?:window|globalThis)\.(?:alert|confirm|prompt)\b/g,
@@ -233,7 +239,7 @@ describe("webview IPC XSS and dialog boundary guard", () => {
   it("ignores commented mentions while catching live banned calls", () => {
     const commentedTs = [
       "// fetch('https://example.com')",
-      "/* new WebSocket('ws://x'); new EventSource('/s'); el.innerHTML = x; window.alert('hi') */",
+      "/* new WebSocket('ws://x'); new EventSource('/s'); el.innerHTML = x; el.outerHTML = x; el.insertAdjacentHTML('beforeend', x); document.write('x'); eval('1'); new Function('return 1'); window.alert('hi') */",
       "const note = 'https://example.com'; // safe url literal",
     ].join("\n");
     expect(scanSourceForViolations("src/example.ts", commentedTs)).toEqual([]);
@@ -256,13 +262,18 @@ describe("webview IPC XSS and dialog boundary guard", () => {
       "new EventSource('/events');",
       "new WebSocket('ws://localhost');",
       "document.body.innerHTML = 'x';",
+      "document.body.outerHTML = 'y';",
+      "document.body.insertAdjacentHTML('beforeend', 'z');",
+      "document.write('w');",
+      "eval('1 + 1');",
+      "new Function('return 1')();",
       "window.alert('a');",
       "window.confirm('b');",
       "window.prompt('c');",
       "</script>",
     ].join("\n");
     const hits = scanSourceForViolations("src/Bad.vue", offendingVue);
-    expect(hits).toHaveLength(8);
+    expect(hits).toHaveLength(13);
     expect(hits).toEqual(
       expect.arrayContaining([
         expect.stringContaining("v-html"),
@@ -270,9 +281,14 @@ describe("webview IPC XSS and dialog boundary guard", () => {
         expect.stringContaining("EventSource("),
         expect.stringContaining("WebSocket("),
         expect.stringContaining("innerHTML"),
-        expect.stringContaining("src/Bad.vue:7 uses banned API window.alert/confirm/prompt"),
-        expect.stringContaining("src/Bad.vue:8 uses banned API window.alert/confirm/prompt"),
-        expect.stringContaining("src/Bad.vue:9 uses banned API window.alert/confirm/prompt"),
+        expect.stringContaining("outerHTML"),
+        expect.stringContaining("insertAdjacentHTML"),
+        expect.stringContaining("document.write("),
+        expect.stringContaining("eval("),
+        expect.stringContaining("new Function"),
+        expect.stringContaining("src/Bad.vue:12 uses banned API window.alert/confirm/prompt"),
+        expect.stringContaining("src/Bad.vue:13 uses banned API window.alert/confirm/prompt"),
+        expect.stringContaining("src/Bad.vue:14 uses banned API window.alert/confirm/prompt"),
       ]),
     );
   });

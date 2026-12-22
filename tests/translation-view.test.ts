@@ -59,6 +59,7 @@ describe("TranslationView", () => {
     expect(selects).toHaveLength(1)
     expect(wrapper.text()).toContain("Target language")
     expect(wrapper.text()).not.toContain("Source language")
+    expect(wrapper.text()).not.toContain("Ollama · llama3.2")
     expect(wrapper.text()).not.toContain("Elefant Legal Blend")
   })
 

@@ -170,7 +170,7 @@ Elefant - Rumble/               # Windows / Linux
     └── Info.plist (macOS only)
 ```
 
-- **Backend mode**: Ollama (default, local-first). BYOK and Premium modes available in Settings.
+- **Backend mode**: Ollama (local-first). Packaged builds are Ollama-only (enforced in both Settings and the Rust host via `BYOK_SELECTABLE`); BYOK is available in dev builds only, and Premium (Elefant cloud) is not yet available.
 - **Sidecar**: Tauri spawns `rumble-sidecar` on a random port, health-checks, then proxies all API calls to it.
 - **Data**: SQLite database stored in the platform-specific local app data directory (see SECURITY.md, "Where data lives"):
   - macOS: `~/Library/Application Support/legal.elefant.rumble/`

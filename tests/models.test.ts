@@ -58,7 +58,14 @@ describe("useModels", () => {
     await loadModels()
 
     expect(models.value).toHaveLength(1)
-    expect(models.value[0].id).toBe("elefant-local")
+    expect(models.value[0]).toEqual({
+      id: "llama3.2",
+      label: "Ollama · llama3.2",
+      provider: "Local",
+      available: true,
+    })
+    expect(models.value[0].id).not.toBe("elefant-local")
+    expect(models.value[0].label).not.toContain("Elefant Legal Blend")
   })
 
   it("offers no local fallback outside ollama mode, and retries on the next load", async () => {
