@@ -17,6 +17,7 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 CLOUD_MODEL_SUFFIXES = (":cloud", "-cloud")
 
+DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 
 OLLAMA_TAGS_TIMEOUT_S = 5.0
@@ -53,7 +54,7 @@ def ollama_api_base() -> str:
     in services/llm.py and the /api/tags calls in routes/health.py — gets
     the same guarantee instead of each reading the env var independently.
     """
-    raw = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
+    raw = os.environ.get("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
     host = urlparse(raw).hostname
     if host not in _LOOPBACK_HOSTS:
         raise ValueError(f"OLLAMA_BASE_URL must be loopback, got {raw!r}")

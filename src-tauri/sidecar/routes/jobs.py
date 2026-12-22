@@ -139,6 +139,10 @@ async def get_draft_result(job_id: str) -> JobResultResponse:
 
 # --- Review ---
 
+class _ReviewJobRequest(ReviewRequest):
+    model: str | None = None
+
+
 async def _run_review(request: ReviewRequest) -> dict:
     context_parts = []
     if request.instructions:
@@ -147,8 +151,10 @@ async def _run_review(request: ReviewRequest) -> dict:
     if context:
         context_parts.append(f"Context: {json.dumps(context)}")
     user_text = "\n".join([request.text, *context_parts]) if context_parts else request.text
+    model_name = (getattr(request, "model", None) or "").strip() or None
+    turn_kwargs = {"model_name": model_name} if model_name else {}
 
-    raw = await llm.run_single_turn(user_text, prompts.REVIEW)
+    raw = await llm.run_single_turn(user_text, prompts.REVIEW, **turn_kwargs)
     info: dict = {}
     try:
         result = _parse_job_json(raw, allow_repair=True, info=info)
@@ -158,7 +164,7 @@ async def _run_review(request: ReviewRequest) -> dict:
         # also failed. One regeneration, not an open-ended loop -- a model
         # that garbles the structure once tends to again.
         logger.warning("Review retry: parsing failed even after repair, regenerating once")
-        raw = await llm.run_single_turn(user_text, prompts.REVIEW)
+        raw = await llm.run_single_turn(user_text, prompts.REVIEW, **turn_kwargs)
         info = {}
         result = _parse_job_json(raw, allow_repair=True, info=info)
     if not isinstance(result, dict):
@@ -173,7 +179,7 @@ async def _run_review(request: ReviewRequest) -> dict:
 
 
 @router.post("/review", response_model=JobCreatedResponse)
-async def create_review(body: ReviewRequest) -> JobCreatedResponse:
+async def create_review(body: _ReviewJobRequest) -> JobCreatedResponse:
     job = await db.create_job("review", body.model_dump_json())
     await jobs.start_job(job["id"], _run_review(body))
     return JobCreatedResponse(

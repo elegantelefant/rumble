@@ -33,8 +33,9 @@ DOCX_TOO_LARGE = "This Word document is too large or complex to process."
 # A .docx is a zip, and python-docx inflates every part into memory and builds
 # an XML tree from each XML part: a 232 KB upload of repetitive XML took 1.6 GB
 # and 69 s. Two bounds, both checked before python-docx runs:
-# - bytes: zipfile stops each member at its declared size, so the declared sizes
-#   bound what python-docx can inflate. A document of images totalling more is refused.
+# - bytes: declared sizes fail fast when already over budget, and streaming also
+#   counts actual inflated bytes chunk-by-chunk so a forged ZIP header cannot
+#   bypass the limit. A document of images totalling more is refused.
 # - nodes: the tree costs ~300-400 bytes per element or attribute whatever its
 #   size; every element needs a "<" and every attribute a "=", so counting both
 #   bounds it. Word-authored documents run to ~70 per paragraph, so this admits
@@ -84,17 +85,27 @@ def extract_pdf(data: bytes) -> str:
 
 
 def _docx_over_limit(archive: zipfile.ZipFile) -> str | None:
-    """Which bound the archive exceeds, if any; inflates in chunks only once the byte bound holds."""
+    """Which bound the archive exceeds, if any; enforces actual inflated bytes and XML nodes while streaming."""
     members = archive.infolist()
-    uncompressed = sum(member.file_size for member in members)
-    if uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
-        return f"{uncompressed} bytes uncompressed"
+    declared = sum(member.file_size for member in members)
+    if declared > MAX_DOCX_UNCOMPRESSED_BYTES:
+        return f"{declared} bytes uncompressed"
+    inflated = 0
     nodes = 0
     for member in members:
         with archive.open(member) as part:
-            while chunk := part.read(_INFLATE_CHUNK_BYTES):
+            while True:
+                read_limit = min(_INFLATE_CHUNK_BYTES, MAX_DOCX_UNCOMPRESSED_BYTES - inflated + 1)
+                chunk = part.read(read_limit)
+                if not chunk:
+                    break
+                inflated += len(chunk)
+                if inflated > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    return f"{inflated} bytes uncompressed"
                 nodes += chunk.count(b"<") + chunk.count(b"=")
-    return f"{nodes} XML elements and attributes" if nodes > MAX_DOCX_XML_NODES else None
+                if nodes > MAX_DOCX_XML_NODES:
+                    return f"{nodes} XML elements and attributes"
+    return None
 
 
 # Tracked changes are shown, not resolved: a reviewer needs to see the redline.
@@ -138,9 +149,64 @@ def _inline_text(element) -> str:
     return "".join(out)
 
 
+_P_TAG = qn("w:p")
+_TBL_TAG = qn("w:tbl")
+_TR_TAG = qn("w:tr")
+_TC_TAG = qn("w:tc")
+_SDT_TAG = qn("w:sdt")
+_SDT_CONTENT_TAG = qn("w:sdtContent")
+_CUSTOM_XML_TAG = qn("w:customXml")
+
+
+def _iter_table_elements(container, target_tag: str):
+    """Yield direct `target_tag` children, descending through Content Controls (`w:sdt`/`w:sdtContent`)."""
+    for child in container:
+        if child.tag == target_tag:
+            yield child
+        elif child.tag == _SDT_TAG:
+            for content in child.iterchildren(_SDT_CONTENT_TAG):
+                yield from _iter_table_elements(content, target_tag)
+        elif child.tag == _CUSTOM_XML_TAG:
+            yield from _iter_table_elements(child, target_tag)
+
+
+def _table_rows_text(table) -> list[str]:
+    rows: list[str] = []
+    for tr in _iter_table_elements(table, _TR_TAG):
+        # The row's own <w:tc> cells, not python-docx's row.cells: that repeats
+        # a cell once per grid column it spans and walks up the table for each
+        # vertically merged one, so a crafted gridSpan ran past the host
+        # timeout (and merged text came out repeated).
+        cells = [
+            text
+            for tc in _iter_table_elements(tr, _TC_TAG)
+            if (text := "\n".join(_block_parts(tc)).strip())
+        ]
+        if cells:
+            rows.append(" | ".join(cells))
+    return rows
+
+
+def _block_parts(container) -> list[str]:
+    """Extract block-level text in document order, traversing Content Controls and nested tables."""
+    parts: list[str] = []
+    for child in container:
+        if child.tag == _P_TAG:
+            if (text := _inline_text(child)).strip():
+                parts.append(text)
+        elif child.tag == _TBL_TAG:
+            parts.extend(_table_rows_text(child))
+        elif child.tag == _SDT_TAG:
+            for content in child.iterchildren(_SDT_CONTENT_TAG):
+                parts.extend(_block_parts(content))
+        elif child.tag == _CUSTOM_XML_TAG:
+            parts.extend(_block_parts(child))
+    return parts
+
+
 def _paragraphs_text(element) -> str:
-    """The element's direct paragraphs, one per line, empty ones dropped."""
-    return "\n".join(text for p in element.iterchildren(qn("w:p")) if (text := _inline_text(p)).strip())
+    """All block text (paragraphs, tables, Content Controls) inside `element`, one per line."""
+    return "\n".join(_block_parts(element))
 
 
 def _notes(root, label: str) -> list[str]:
@@ -150,18 +216,7 @@ def _notes(root, label: str) -> list[str]:
 
 def _docx_parts(data: bytes) -> list[str]:
     document = Document(io.BytesIO(data))
-    body = document.element.body
-    parts = [text for p in body.iterchildren(qn("w:p")) if (text := _inline_text(p)).strip()]
-
-    for table in body.iterchildren(qn("w:tbl")):
-        for tr in table.iterchildren(qn("w:tr")):
-            # The row's own <w:tc> cells, not python-docx's row.cells: that repeats
-            # a cell once per grid column it spans and walks up the table for each
-            # vertically merged one, so a crafted gridSpan ran past the host
-            # timeout (and merged text came out repeated).
-            cells = [text for tc in tr.iterchildren(qn("w:tc")) if (text := _paragraphs_text(tc).strip())]
-            if cells:
-                parts.append(" | ".join(cells))
+    parts = _block_parts(document.element.body)
 
     # Each related part once, in relationship order. The archive's size and node
     # bounds were checked before Document() inflated any of these.

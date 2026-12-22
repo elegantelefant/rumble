@@ -102,6 +102,37 @@ async def test_set_job_result_both_result_and_error_sets_failed(ephemeral_db):
     assert fetched["result"] == '{"draft": "text"}'
 
 
+# --- Stale job recovery ---
+
+
+async def test_fail_stale_jobs_marks_only_queued_and_running_as_failed(ephemeral_db):
+    queued = await db.create_job("review", '{"text": "q"}')
+    running = await db.create_job("draft", '{"prompt": "r"}')
+    await db.update_job_status(running["id"], "running")
+    completed = await db.create_job("translate", '{"text": "c", "target_lang": "es"}')
+    await db.set_job_result(completed["id"], result='{"translated_text": "ok"}')
+    already_failed = await db.create_job("research", '{"question": "f"}')
+    await db.set_job_result(already_failed["id"], error="original failure")
+
+    recovered = await db.fail_stale_jobs()
+    assert recovered == 2
+
+    for stale_id in (queued["id"], running["id"]):
+        row = await db.get_job(stale_id)
+        assert row["status"] == "failed"
+        assert row["error"] == db.STALE_JOB_ERROR == "Interrupted when Rumble closed. Run again to retry."
+        assert row["completed_at"] is not None
+
+    kept_completed = await db.get_job(completed["id"])
+    assert kept_completed["status"] == "completed"
+    assert kept_completed["result"] == '{"translated_text": "ok"}'
+    assert kept_completed["error"] is None
+
+    kept_failed = await db.get_job(already_failed["id"])
+    assert kept_failed["status"] == "failed"
+    assert kept_failed["error"] == "original failure"
+
+
 # --- _get_db guard ---
 
 

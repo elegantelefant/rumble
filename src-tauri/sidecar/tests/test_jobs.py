@@ -899,3 +899,44 @@ async def test_review_with_a_deleted_chat_can_create_a_replacement(client):
     replacement = await client.post("/chats", json={"review_job_id": job_id})
     assert replacement.status_code == 200
     assert replacement.json()["id"] != chat_id
+
+
+async def test_review_passes_optional_model_to_llm_including_retry(client):
+    from unittest.mock import AsyncMock, patch
+
+    from services import jobs
+
+    mock_turn = AsyncMock(side_effect=["not json at all", '{"summary": "Reviewed.", "issues": []}'])
+    with patch("services.llm.run_single_turn", new=mock_turn):
+        resp = await client.post("/review", json={
+            "text": "Contract clause.",
+            "model": "claude-sonnet-4-6",
+        })
+        assert resp.status_code == 200
+        job_id = resp.json()["job_id"]
+        task = jobs._tasks.get(job_id)
+        if task:
+            await asyncio.wait_for(task, timeout=1)
+
+    result = (await client.get(f"/review/{job_id}/result")).json()
+    assert result["status"] == "completed"
+    assert mock_turn.call_count == 2
+    assert all(call.kwargs.get("model_name") == "claude-sonnet-4-6" for call in mock_turn.call_args_list)
+
+
+async def test_review_omitted_model_uses_default_fallback(client):
+    from unittest.mock import AsyncMock, patch
+
+    from services import jobs
+
+    mock_turn = AsyncMock(return_value='{"summary": "Reviewed.", "issues": []}')
+    with patch("services.llm.run_single_turn", new=mock_turn):
+        resp = await client.post("/review", json={"text": "Contract clause."})
+        assert resp.status_code == 200
+        job_id = resp.json()["job_id"]
+        task = jobs._tasks.get(job_id)
+        if task:
+            await asyncio.wait_for(task, timeout=1)
+
+    assert mock_turn.call_count == 1
+    assert mock_turn.call_args.kwargs.get("model_name") is None

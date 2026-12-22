@@ -40,7 +40,7 @@ async def test_ollama_draft_body_has_cap_and_stop_completes(client, fake_ollama)
     assert result["result"]["draft"] == "local reply"
     bodies = completions(fake_ollama)
     assert len(bodies) == 1
-    assert bodies[0]["max_tokens"] == 2048
+    assert bodies[0]["max_tokens"] == 8192
     assert "max_completion_tokens" not in bodies[0]
 
 
@@ -68,7 +68,7 @@ async def test_length_fails_once_with_approved_error_and_safe_warning(client, fa
     warnings = [r for r in caplog.records if r.name == "services.llm" and r.levelname == "WARNING"]
     assert len(warnings) == 1
     assert "llama3.2:latest" in warnings[0].getMessage()
-    assert "2048" in warnings[0].getMessage()
+    assert "8192" in warnings[0].getMessage()
     assert warnings[0].exc_info is None
     assert "Private" not in caplog.text
 

@@ -138,6 +138,85 @@ def test_docx_under_both_limits_is_extracted(monkeypatch):
     assert extract_docx(data) == "Clause."
 
 
+def test_docx_forged_file_size_zip_bomb_is_refused_by_actual_inflated_bytes(monkeypatch):
+    """A forged ZIP header declaring a tiny file_size must not bypass the uncompressed byte cap."""
+    monkeypatch.setattr(extract_service, "MAX_DOCX_UNCOMPRESSED_BYTES", 64 * 1024)
+    monkeypatch.setattr(extract_service, "_INFLATE_CHUNK_BYTES", 16 * 1024)
+
+    class _CountingStream(io.BytesIO):
+        def __init__(self, payload: bytes):
+            super().__init__(payload)
+            self.bytes_read = 0
+
+        def read(self, size: int = -1) -> bytes:
+            chunk = super().read(size)
+            self.bytes_read += len(chunk)
+            return chunk
+
+    # Payload has zero '<' or '=' so only the actual inflated byte count can trip the guard.
+    stream = _CountingStream(b" " * (512 * 1024))
+    forged_info = zipfile.ZipInfo("word/document.xml")
+    forged_info.file_size = 16  # forged tiny declared size
+
+    class _ForgedZip:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def infolist(self):
+            return [forged_info]
+
+        def open(self, member):
+            return stream
+
+    reason = extract_service._docx_over_limit(_ForgedZip())
+    assert reason is not None
+    assert "bytes uncompressed" in reason
+    # Must stop immediately after crossing the 64 KiB cap rather than inflating all 512 KiB.
+    assert stream.bytes_read == 64 * 1024 + 1
+
+    # Also verify through extract_docx end-to-end.
+    stream2 = _CountingStream(b" " * (512 * 1024))
+
+    class _ForgedZip2(_ForgedZip):
+        def open(self, member):
+            return stream2
+
+    monkeypatch.setattr(extract_service.zipfile, "ZipFile", lambda *_a, **_kw: _ForgedZip2())
+    with pytest.raises(ExtractionError, match=DOCX_TOO_LARGE):
+        extract_docx(b"ignored")
+
+
+def test_docx_with_binary_forged_zip_header_is_refused(monkeypatch):
+    """A real ZIP whose local & central headers lie about file_size is always refused."""
+    import struct
+
+    monkeypatch.setattr(extract_service, "MAX_DOCX_UNCOMPRESSED_BYTES", 64 * 1024)
+    raw = bytearray(_padded_docx_bytes(b"<!--" + b" " * (256 * 1024) + b"-->"))
+    with zipfile.ZipFile(io.BytesIO(bytes(raw))) as zf:
+        doc_info = zf.getinfo("word/document.xml")
+        real_size = doc_info.file_size
+        lfh_off = doc_info.header_offset
+    assert struct.unpack_from("<I", raw, lfh_off + 22)[0] == real_size
+    struct.pack_into("<I", raw, lfh_off + 22, 16)
+    cd_marker = b"PK\x01\x02"
+    pos = 0
+    patched_cd = False
+    while (idx := raw.find(cd_marker, pos)) != -1:
+        name_len = struct.unpack_from("<H", raw, idx + 28)[0]
+        if raw[idx + 46 : idx + 46 + name_len] == b"word/document.xml":
+            assert struct.unpack_from("<I", raw, idx + 24)[0] == real_size
+            struct.pack_into("<I", raw, idx + 24, 16)
+            patched_cd = True
+            break
+        pos = idx + 4
+    assert patched_cd
+    with pytest.raises(ExtractionError):
+        extract_docx(bytes(raw))
+
+
 W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 NOTE_PARTS = {
@@ -276,6 +355,84 @@ def test_headers_and_footers_are_extracted():
     assert extract_docx(_ooxml_docx("", build=build)) == (
         "Clause.\n\n[HEADER: Confidential draft]\n\n[FOOTER: Page footer]"
     )
+
+
+def test_docx_content_controls_and_nested_sdt_are_extracted():
+    body = (
+        "<w:p><w:r><w:t>Preamble.</w:t></w:r></w:p>"
+        "<w:sdt>"
+        '<w:sdtPr><w:alias w:val="HiddenControlName"/></w:sdtPr>'
+        "<w:sdtContent>"
+        "<w:p><w:r><w:t>Clause 1 inside SDT.</w:t></w:r></w:p>"
+        "<w:sdt><w:sdtContent>"
+        "<w:p><w:r><w:t>Clause 1.1 nested SDT.</w:t></w:r></w:p>"
+        "<w:tbl><w:tr>"
+        "<w:tc><w:p><w:r><w:t>Schedule</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>Fee $500</w:t></w:r></w:p></w:tc>"
+        "</w:tr></w:tbl>"
+        "</w:sdtContent></w:sdt>"
+        "</w:sdtContent>"
+        "</w:sdt>"
+        "<w:p><w:r><w:t>Closing.</w:t></w:r></w:p>"
+    )
+    text = extract_docx(_ooxml_docx(body))
+    assert "HiddenControlName" not in text
+    assert text == "Preamble.\n\nClause 1 inside SDT.\n\nClause 1.1 nested SDT.\n\nSchedule | Fee $500\n\nClosing."
+
+
+def test_docx_nested_tables_and_table_sdt_are_extracted():
+    body = (
+        "<w:tbl>"
+        "<w:tr>"
+        "<w:tc>"
+        "<w:p><w:r><w:t>Outer label</w:t></w:r></w:p>"
+        "<w:tbl><w:tr>"
+        "<w:tc><w:p><w:r><w:t>Inner A</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>Inner B</w:t></w:r></w:p></w:tc>"
+        "</w:tr></w:tbl>"
+        "</w:tc>"
+        "<w:sdt><w:sdtContent>"
+        "<w:tc><w:sdt><w:sdtContent><w:p><w:r><w:t>SDT cell</w:t></w:r></w:p></w:sdtContent></w:sdt></w:tc>"
+        "</w:sdtContent></w:sdt>"
+        "</w:tr>"
+        "<w:sdt><w:sdtContent>"
+        "<w:tr><w:tc><w:p><w:r><w:t>SDT row</w:t></w:r></w:p></w:tc></w:tr>"
+        "</w:sdtContent></w:sdt>"
+        "</w:tbl>"
+    )
+    text = extract_docx(_ooxml_docx(body))
+    assert "Outer label" in text
+    assert "Inner A | Inner B" in text
+    assert "SDT cell" in text
+    assert "SDT row" in text
+
+
+def test_docx_content_control_in_header_is_extracted():
+    import re
+
+    def build(doc):
+        doc.add_paragraph("Clause.")
+        doc.sections[0].header.paragraphs[0].text = "ReplaceMe"
+
+    source = zipfile.ZipFile(io.BytesIO(_ooxml_docx("", build=build)))
+    out = io.BytesIO()
+    replaced = False
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member in source.infolist():
+            part = source.read(member.filename)
+            if member.filename.startswith("word/header"):
+                new_part, count = re.subn(
+                    rb"<w:p\b.*?</w:p>",
+                    b"<w:sdt><w:sdtContent><w:p><w:r><w:t>Template Header</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+                    part,
+                    flags=re.DOTALL,
+                )
+                assert count == 1
+                part = new_part
+                replaced = True
+            archive.writestr(member.filename, part)
+    assert replaced
+    assert extract_docx(out.getvalue()) == "Clause.\n\n[HEADER: Template Header]"
 
 
 def test_docx_over_the_node_limit_in_footnotes_is_refused(monkeypatch):
