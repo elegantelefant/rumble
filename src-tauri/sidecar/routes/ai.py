@@ -24,7 +24,7 @@ from models.generated import (
     TranslateRequest,
     TranslateResponse,
 )
-from services import llm, prompts
+from services import db, llm, prompts
 
 logger = logging.getLogger(__name__)
 
@@ -248,17 +248,40 @@ async def generate_chat_title(body: ChatTitleRequest) -> ChatTitleResponse:
     return _safe_construct(ChatTitleResponse, data)
 
 
+class _TranslateJobRequest(TranslateRequest):
+    model: str | None = None
+
+
 @router.post("/translate", response_model=TranslateResponse)
-async def translate(body: TranslateRequest) -> TranslateResponse:
+async def translate(body: _TranslateJobRequest) -> TranslateResponse:
     if not re.match(r"^[a-zA-Z]{2,10}(-[a-zA-Z]{2,10})?$", body.target_lang):
         raise HTTPException(status_code=422, detail="invalid target_lang format")
+    job = await db.create_job("translate", body.model_dump_json())
+    await db.update_job_status(job["id"], "running")
     user_text = f"Translate to {body.target_lang}:\n{body.text}"
+    model_name = (getattr(body, "model", None) or "").strip() or None
+    turn_kwargs = {"model_name": model_name} if model_name else {}
     try:
-        raw = await llm.run_single_turn(user_text, prompts.TRANSLATE)
+        try:
+            raw = await llm.run_single_turn(user_text, prompts.TRANSLATE, **turn_kwargs)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"LLM error: {exc}") from exc
+        data = _parse_llm_json(raw)
+        response = _safe_construct(TranslateResponse, data)
+    except HTTPException as exc:
+        await db.set_job_result(job["id"], error=str(exc.detail))
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"LLM error: {exc}") from exc
-    data = _parse_llm_json(raw)
-    return _safe_construct(TranslateResponse, data)
+        await db.set_job_result(job["id"], error=str(exc))
+        raise
+    await db.set_job_result(
+        job["id"],
+        result=json.dumps({
+            "translated_text": response.translated_text,
+            "target_lang": body.target_lang,
+        }),
+    )
+    return response
 
 
 @router.post("/summarise/document", response_model=SummariseDocumentResponse)

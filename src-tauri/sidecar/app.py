@@ -17,7 +17,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from services.db import close_db, init_db, job_retention_days, purge_jobs_older_than
+from services.db import close_db, fail_stale_jobs, init_db, job_retention_days, purge_jobs_older_than
 from services.jobs import shutdown as shutdown_jobs
 
 logger = logging.getLogger(__name__)
@@ -226,6 +226,7 @@ async def lifespan(app: FastAPI):
         await init_db(app.state.data_dir)
         retention_days = job_retention_days()
         purged = await purge_jobs_older_than(retention_days)
+        recovered = await fail_stale_jobs()
         if pidfile is not None:
             _write_pidfile(pidfile)
     except BaseException:
@@ -238,6 +239,8 @@ async def lifespan(app: FastAPI):
     if purged:
         # WARNING, not INFO: nothing configures logging, so only WARNING and above reach the host's stderr log.
         logger.warning("retention: deleted %d job(s) older than %d days", purged, retention_days)
+    if recovered:
+        logger.warning("recovery: marked %d interrupted job(s) as failed", recovered)
 
     if app.state.watch_stdin:
         loop = asyncio.get_running_loop()

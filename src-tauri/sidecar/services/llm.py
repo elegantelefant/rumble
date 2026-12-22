@@ -45,7 +45,7 @@ _BYOK_MODEL_PROVIDERS: dict[str, str] = {str(m["id"]): str(m["provider"]) for m 
 # Connect timeout for the Ollama client, matching pydantic-ai's default.
 LLM_CONNECT_TIMEOUT_S = 5
 
-DRAFT_MAX_OUTPUT_TOKENS = 2048
+DRAFT_MAX_OUTPUT_TOKENS = 8192
 
 # Drops the headers the openai SDK would otherwise fill from OPENAI_ORG_ID / OPENAI_PROJECT_ID.
 _NO_ENV_HEADERS = {"OpenAI-Organization": omit, "OpenAI-Project": omit}

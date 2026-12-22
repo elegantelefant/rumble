@@ -442,3 +442,45 @@ def test_watch_stdin_none_logs_and_returns(monkeypatch, caplog):
 
     assert server.should_exit is False
     assert any("stdin" in rec.message.lower() for rec in caplog.records)
+
+
+async def test_lifespan_startup_fails_stale_jobs_before_serving(tmp_path, caplog):
+    from httpx import ASGITransport, AsyncClient
+    from services import db
+
+    await db.init_db(str(tmp_path))
+    queued_review = await db.create_job("review", json.dumps({"text": "Queued contract"}))
+    running_review = await db.create_job("review", json.dumps({"text": "Running contract"}))
+    await db.update_job_status(running_review["id"], "running")
+    running_translate = await db.create_job("translate", json.dumps({"text": "Hello", "target_lang": "es"}))
+    await db.update_job_status(running_translate["id"], "running")
+    completed_review = await db.create_job("review", json.dumps({"text": "Done contract"}))
+    await db.set_job_result(completed_review["id"], result=json.dumps({"summary": "All good.", "issues": []}))
+    await db.close_db()
+
+    application = create_app(data_dir=str(tmp_path), dev=True, watch_stdin=False)
+    with caplog.at_level("WARNING"):
+        async with lifespan(application):
+            async with AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client:
+                for stale_id in (queued_review["id"], running_review["id"]):
+                    resp = await client.get(f"/review/{stale_id}/result")
+                    assert resp.status_code == 200
+                    assert resp.json() == {
+                        "id": stale_id,
+                        "status": "failed",
+                        "result": {"error": "Interrupted when Rumble closed. Run again to retry."},
+                    }
+
+                tr_resp = await client.get(f"/jobs/{running_translate['id']}/result")
+                assert tr_resp.status_code == 200
+                assert tr_resp.json()["status"] == "failed"
+                assert tr_resp.json()["result"] == {
+                    "error": "Interrupted when Rumble closed. Run again to retry."
+                }
+
+                done_resp = await client.get(f"/review/{completed_review['id']}/result")
+                assert done_resp.status_code == 200
+                assert done_resp.json()["status"] == "completed"
+                assert done_resp.json()["result"]["summary"] == "All good."
+
+    assert any("marked 3 interrupted job(s) as failed" in rec.message for rec in caplog.records)

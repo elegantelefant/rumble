@@ -61,6 +61,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 
 JobStatus = Literal["queued", "running", "completed", "failed"]
 
+STALE_JOB_ERROR = "Interrupted when Rumble closed. Run again to retry."
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -357,6 +359,19 @@ async def set_job_result(job_id: str, result: str | None = None, error: str | No
         (status, result, error, now, job_id),
     )
     await db.commit()
+
+
+async def fail_stale_jobs() -> int:
+    """Mark any queued or running jobs left by a prior terminated process as failed."""
+    db = _get_db()
+    now = _now()
+    cursor = await db.execute(
+        "UPDATE jobs SET status = 'failed', error = ?, completed_at = ? "
+        "WHERE status IN ('queued', 'running')",
+        (STALE_JOB_ERROR, now),
+    )
+    await db.commit()
+    return cursor.rowcount
 
 
 # --- Retention ---

@@ -33,6 +33,12 @@ def test_current_mode_warns_once_for_repeated_unrecognised_value(monkeypatch, ca
     assert len(caplog.records) == 1
 
 
+def test_ollama_api_base_defaults_to_ipv4_loopback(monkeypatch):
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    assert mode.ollama_api_base() == "http://127.0.0.1:11434"
+    assert mode.ollama_openai_base_url() == "http://127.0.0.1:11434/v1"
+
+
 def test_ollama_api_base_accepts_loopback(monkeypatch):
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
     assert mode.ollama_api_base() == "http://127.0.0.1:11434"

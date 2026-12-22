@@ -148,6 +148,44 @@ async def test_extract_upload_at_the_limit_is_accepted(client, monkeypatch):
     assert resp.status_code == 200
 
 
+async def test_extract_upload_with_size_none_under_limit_is_accepted():
+    import io
+
+    from fastapi import UploadFile
+    from routes.extract import extract_document
+
+    upload = UploadFile(file=io.BytesIO(b"clause text"), filename="notes.txt", size=None)
+    result = await extract_document(upload)
+    assert result.text == "clause text"
+
+
+async def test_extract_upload_with_size_none_over_limit_returns_413(monkeypatch):
+    import io
+
+    from fastapi import HTTPException, UploadFile
+    from routes.extract import extract_document
+
+    monkeypatch.setattr("routes.extract.MAX_UPLOAD_BYTES", 4)
+    upload = UploadFile(file=io.BytesIO(b"1234567890"), filename="notes.txt", size=None)
+    with pytest.raises(HTTPException) as exc_info:
+        await extract_document(upload)
+    assert exc_info.value.status_code == 413
+    assert exc_info.value.detail == "This file is larger than the 50 MB upload limit."
+
+
+async def test_extract_upload_with_understated_size_over_limit_returns_413(monkeypatch):
+    import io
+
+    from fastapi import HTTPException, UploadFile
+    from routes.extract import extract_document
+
+    monkeypatch.setattr("routes.extract.MAX_UPLOAD_BYTES", 4)
+    upload = UploadFile(file=io.BytesIO(b"12345"), filename="notes.txt", size=2)
+    with pytest.raises(HTTPException) as exc_info:
+        await extract_document(upload)
+    assert exc_info.value.status_code == 413
+
+
 def test_upload_limit_matches_the_frontend():
     from routes.extract import MAX_UPLOAD_MB
 
