@@ -22,6 +22,8 @@
 }
 
 :root {
+  color-scheme: light;
+
   /* The Elefant web app's light tokens, copied verbatim from the monorepo's
      frontend/apps/nuxt/app/assets/css/theme.css (:root). Change them there first. */
   --background: #F7FBFC;
@@ -52,19 +54,21 @@
   --sidebar-border: #B7D1D9;
   --radius: 0.75rem;
 
-  /* Rumble's scale names, by role, onto the web tokens above. accent-500 and up are the
-     web app's emphasis ink (--primary), and accent-600 its hover (bg-primary/90);
-     accent-300 and accent-400 are teal (--accent), the web app's hover and active item. */
+  /* Rumble's scale names, by role, onto the web tokens above. Each step in the
+     neutral scale stays distinct (preserving heading, body, caption and surface
+     hierarchy in both light and dark modes) while keeping text steps at AA+.
+     accent-500 and up are emphasis ink (--primary in light, lifted to --link in
+     dark); accent-300 and accent-400 are teal (--accent), hover and active item. */
   --primary-900: var(--foreground);
-  --primary-800: var(--foreground);
+  --primary-800: color-mix(in srgb, var(--foreground) 50%, var(--muted-foreground));
   --primary-700: var(--muted-foreground);
-  --primary-600: var(--muted-foreground);
-  --primary-500: var(--muted-foreground);
+  --primary-600: color-mix(in srgb, var(--muted-foreground) 88%, var(--background));
+  --primary-500: color-mix(in srgb, var(--muted-foreground) 78%, var(--background));
   --primary-400: var(--border);
   --primary-300: var(--input);
   --primary-200: var(--muted);
   --primary-100: var(--background);
-  --primary-50: var(--background);
+  --primary-50: color-mix(in srgb, var(--card) 50%, var(--background));
 
   --accent-700: var(--primary);
   --accent-600: color-mix(in srgb, var(--primary) 90%, transparent);
@@ -89,6 +93,46 @@
   --transition-fast: 150ms ease;
   --transition-normal: 250ms ease;
   --transition-slow: 350ms ease;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* The Elefant web app's dark Ocean tokens, copied verbatim from the monorepo's
+     frontend/apps/nuxt/app/assets/css/theme.css (.dark). Change them there first. */
+  --background: #08141A;
+  --foreground: #E3F3F8;
+  --card: #0F1F27;
+  --card-foreground: #E3F3F8;
+  --primary: #030213;
+  --primary-foreground: #F7FBFC;
+  --link: #A3A8E8;
+  --secondary: #5FBBD0;
+  --secondary-foreground: #041015;
+  --muted: #132630;
+  --muted-foreground: #BBD8E2;
+  --accent: #49C2E2;
+  --accent-foreground: #041015;
+  --destructive: #F06A5C;
+  --destructive-foreground: #041015;
+  --warning: #FBBF24;
+  --success: #7CC4A0;
+  --info: #6FB0DC;
+  --border: rgba(227, 243, 248, 0.1);
+  --input: #1B4151;
+  --ring: #A3A8E8;
+  --sidebar: #0B1A20;
+  --sidebar-foreground: #E3F3F8;
+  --sidebar-accent: #5FBBD0;
+  --sidebar-accent-foreground: #041015;
+  --sidebar-border: rgba(227, 243, 248, 0.1);
+
+  /* --primary stays the near-black brand anchor (#030213) matching elefant.legal,
+     so text and active-border accent aliases lift to --link (#A3A8E8) for AA
+     legibility on dark surfaces. */
+  --accent-700: var(--link);
+  --accent-600: color-mix(in srgb, var(--link) 88%, transparent);
+  --accent-500: var(--link);
 }
 
 body {
@@ -152,8 +196,17 @@ h3,
   @apply inline-block h-4 w-4 animate-spin rounded-full border-2 border-[var(--primary)] border-t-transparent;
 }
 
+.dark .spinner {
+  border-color: var(--accent);
+  border-top-color: transparent;
+}
+
 .btn-primary {
   @apply inline-flex items-center justify-center gap-2 rounded-md bg-[var(--primary)] px-4 py-2 text-sm font-medium text-[var(--primary-foreground)] shadow-sm transition;
+}
+
+.dark .btn-primary {
+  border: 1px solid var(--border);
 }
 
 .btn-primary:hover {
