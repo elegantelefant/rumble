@@ -940,3 +940,223 @@ async def test_review_omitted_model_uses_default_fallback(client):
 
     assert mock_turn.call_count == 1
     assert mock_turn.call_args.kwargs.get("model_name") is None
+
+
+# --- Review DOCX margin-comment export (#223) ---
+
+
+def _sample_docx_bytes(paragraphs: list[str]) -> bytes:
+    import io
+
+    from docx import Document
+
+    doc = Document()
+    for p in paragraphs:
+        doc.add_paragraph(p)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+async def test_export_review_job_docx_injects_stored_issues_as_margin_comments(client):
+    import io
+    import zipfile
+
+    from lxml import etree
+    from services import db, docx_annotate, extract
+
+    docx_bytes = _sample_docx_bytes([
+        "1. Scope. Consulting services.",
+        "2. Liability. Vendor liability is unlimited for all claims.",
+    ])
+    job = await db.create_job("review", json.dumps({"text": "1. Scope.\n2. Liability."}))
+    await db.set_job_result(
+        job["id"],
+        result=json.dumps({
+            "summary": "Found one risk and one missing clause.",
+            "issues": [
+                {
+                    "kind": "risk",
+                    "message": "Liability is uncapped.",
+                    "location": "Vendor liability is unlimited",
+                    "suggestion": "Cap at 12 months fees.",
+                },
+                {
+                    "kind": "missing",
+                    "message": "No governing law clause.",
+                    "location": "Governing Law",
+                    "suggestion": "Add Singapore governing law.",
+                },
+            ],
+            "repaired": False,
+        }),
+    )
+
+    resp = await client.post(
+        f"/review/{job['id']}/export-docx",
+        files={"file": ("Master Services Agreement.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(docx_annotate.DOCX_CONTENT_TYPE)
+    assert resp.headers["content-disposition"] == 'attachment; filename="Master Services Agreement-reviewed.docx"'
+    assert resp.headers["x-rumble-comments-added"] == "2"
+    assert resp.headers["x-rumble-comments-anchored"] == "1"
+    assert resp.headers["x-rumble-comments-fallback"] == "1"
+
+    with zipfile.ZipFile(io.BytesIO(resp.content), "r") as zf:
+        assert "word/comments.xml" in zf.namelist()
+        comments_root = etree.fromstring(zf.read("word/comments.xml"))
+        assert len(comments_root.findall(f"{{{docx_annotate.W_NS}}}comment")) == 2
+
+    extracted = extract.extract_docx(resp.content)
+    assert "[COMMENT by Elefant Rumble:" in extracted
+    assert "Liability is uncapped." in extracted
+    assert "No governing law clause." in extracted
+
+
+async def test_export_review_job_docx_accepts_findings_override_and_author(client):
+    from services import db, docx_annotate, extract
+
+    docx_bytes = _sample_docx_bytes(["1. Indemnity. Customer indemnifies Vendor unconditionally."])
+    job = await db.create_job("review", json.dumps({"text": "1. Indemnity."}))
+    await db.set_job_result(job["id"], result=json.dumps({"summary": "Done.", "issues": []}))
+
+    override = json.dumps([
+        {
+            "target_quote": "indemnifies Vendor unconditionally",
+            "severity": "high",
+            "title": "One-sided Indemnity",
+            "explanation": "Remove unconditional indemnity.",
+            "suggested_revision": "Limit to direct third-party IP claims.",
+        }
+    ])
+    resp = await client.post(
+        f"/review/{job['id']}/export-docx",
+        files={"file": ("nda.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+        data={"findings": override, "author": "Legal Reviewer"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["x-rumble-comments-added"] == "1"
+    assert resp.headers["x-rumble-comments-anchored"] == "1"
+    extracted = extract.extract_docx(resp.content)
+    assert "[COMMENT by Legal Reviewer:" in extracted
+    assert "One-sided Indemnity" in extracted
+
+
+async def test_export_review_docx_direct_endpoint(client):
+    from services import docx_annotate, extract
+
+    docx_bytes = _sample_docx_bytes(["Clause 1. Payment is due in 90 days."])
+    findings = json.dumps([
+        {"kind": "risk", "location": "due in 90 days", "message": "Long payment term.", "suggestion": "Use 30 days."}
+    ])
+    resp = await client.post(
+        "/review/export-docx",
+        files={"file": ("invoice-terms.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+        data={"findings": findings},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-disposition"] == 'attachment; filename="invoice-terms-reviewed.docx"'
+    assert resp.headers["x-rumble-comments-added"] == "1"
+    assert "Long payment term." in extract.extract_docx(resp.content)
+
+
+@pytest.mark.parametrize(
+    "malicious_name,expected_header_name",
+    [
+        ("../../etc/passwd.docx", "passwd-reviewed.docx"),
+        ("..\\..\\Windows\\System32\\contract.docx", "contract-reviewed.docx"),
+        ('bad"\r\nX-Injected: 1/draft.docx', "draft-reviewed.docx"),
+        ("....docx", "document-reviewed.docx"),
+    ],
+)
+async def test_export_review_docx_sanitizes_filename_against_traversal_and_header_injection(
+    client, malicious_name, expected_header_name
+):
+    from services import docx_annotate
+
+    docx_bytes = _sample_docx_bytes(["Clause 1. Standard terms."])
+    resp = await client.post(
+        "/review/export-docx",
+        files={"file": (malicious_name, docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+        data={"findings": json.dumps([{"kind": "style", "message": "Check wording."}])},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-disposition"] == f'attachment; filename="{expected_header_name}"'
+    assert "x-injected" not in resp.headers
+
+
+async def test_export_review_job_docx_error_statuses(client, monkeypatch):
+    from routes import jobs as jobs_route
+    from services import db, docx_annotate, extract
+
+    docx_bytes = _sample_docx_bytes(["Clause 1. Standard terms."])
+
+    # 404: nonexistent job
+    r_missing = await client.post(
+        "/review/does-not-exist/export-docx",
+        files={"file": ("a.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+    assert r_missing.status_code == 404
+
+    # 404: non-review job
+    draft_job = await db.create_job("draft", json.dumps({"prompt": "NDA"}))
+    r_wrong_type = await client.post(
+        f"/review/{draft_job['id']}/export-docx",
+        files={"file": ("a.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+    assert r_wrong_type.status_code == 404
+
+    # 409: review job not yet completed
+    queued_job = await db.create_job("review", json.dumps({"text": "Clause 1."}))
+    r_queued = await client.post(
+        f"/review/{queued_job['id']}/export-docx",
+        files={"file": ("a.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+    assert r_queued.status_code == 409
+
+    # Complete the job for validation tests
+    await db.set_job_result(
+        queued_job["id"],
+        result=json.dumps({"summary": "Ok", "issues": [{"kind": "risk", "message": "Check."}]}),
+    )
+
+    # 422: corrupt non-docx upload
+    r_corrupt = await client.post(
+        f"/review/{queued_job['id']}/export-docx",
+        files={"file": ("bad.docx", b"not a docx", docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+    assert r_corrupt.status_code == 422
+
+    # 422: invalid findings JSON and unknown extra field
+    r_bad_json = await client.post(
+        "/review/export-docx",
+        files={"file": ("a.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+        data={"findings": "{not json"},
+    )
+    assert r_bad_json.status_code == 422
+
+    r_extra_key = await client.post(
+        "/review/export-docx",
+        files={"file": ("a.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+        data={"findings": json.dumps([{"message": "Ok", "unexpected_field": 1}])},
+    )
+    assert r_extra_key.status_code == 422
+
+    # 422: zip-bomb cap enforced on route
+    monkeypatch.setattr(extract, "MAX_DOCX_UNCOMPRESSED_BYTES", 1024)
+    r_bomb = await client.post(
+        f"/review/{queued_job['id']}/export-docx",
+        files={"file": ("bomb.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+    assert r_bomb.status_code == 422
+    assert extract.DOCX_TOO_LARGE in r_bomb.json()["detail"]
+
+    # 413: oversize upload
+    monkeypatch.setattr(jobs_route, "MAX_UPLOAD_BYTES", 64)
+    r_oversize = await client.post(
+        f"/review/{queued_job['id']}/export-docx",
+        files={"file": ("huge.docx", docx_bytes, docx_annotate.DOCX_CONTENT_TYPE)},
+    )
+    assert r_oversize.status_code == 413

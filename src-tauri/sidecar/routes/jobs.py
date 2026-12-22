@@ -3,13 +3,16 @@
 
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException
+import anyio
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from models.generated import (
     DraftField,
     DraftRequest,
     DraftResponse,
+    ErrorResponse,
     JobCreatedResponse,
     JobListResponse,
     JobResponse,
@@ -17,12 +20,14 @@ from models.generated import (
     ResearchRequest,
     ResearchResponse,
     ResearchResultResponse,
+    ReviewExportFinding,
     ReviewRequest,
     ReviewResponse,
 )
-from services import db, draft_substitution, jobs, llm, prompts
-
+from pydantic import ValidationError
 from routes.ai import _parse_llm_json, _safe_construct
+from routes.extract import MAX_UPLOAD_BYTES, _read_upload_bounded
+from services import db, docx_annotate, draft_substitution, jobs, llm, prompts
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +296,127 @@ def _normalise_issue_kinds(result: dict) -> None:
 @router.get("/review/{job_id}/result", response_model=JobResultResponse)
 async def get_review_result(job_id: str) -> JobResultResponse:
     return await _poll_job(job_id)
+
+
+_MAX_FINDINGS_JSON_BYTES = 2 * 1024 * 1024
+_SAFE_FILENAME_CHARS_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_EXPORT_STEM_MAX_LEN = 80
+
+
+def _safe_export_filename(raw_filename: str | None) -> str:
+    """Derive a header-safe, traversal-free `<stem>-reviewed.docx` attachment filename."""
+    basename = re.split(r"[/\\]", (raw_filename or "").strip())[-1]
+    cleaned = _SAFE_FILENAME_CHARS_RE.sub("_", basename)
+    if cleaned.lower().endswith(".docx"):
+        cleaned = cleaned[:-5]
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", ".")
+    stem = cleaned.strip(" ._")[:_EXPORT_STEM_MAX_LEN].strip(" ._") or "document"
+    return f"{stem}-reviewed.docx"
+
+
+def _parse_export_findings(raw_json: str) -> list[ReviewExportFinding]:
+    if len(raw_json.encode("utf-8")) > _MAX_FINDINGS_JSON_BYTES:
+        raise HTTPException(status_code=422, detail="Findings payload is too large.")
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Findings must be valid JSON.") from exc
+    if not isinstance(parsed, list):
+        raise HTTPException(status_code=422, detail="Findings must be a JSON array.")
+    if len(parsed) > docx_annotate.MAX_FINDINGS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Too many findings to export (maximum {docx_annotate.MAX_FINDINGS}).",
+        )
+    validated: list[ReviewExportFinding] = []
+    for index, item in enumerate(parsed):
+        try:
+            validated.append(ReviewExportFinding.model_validate(item))
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid finding at index {index}: {exc.errors()[0]['msg']}",
+            ) from exc
+    return validated
+
+
+async def _render_annotated_docx_response(
+    file: UploadFile,
+    findings: list[ReviewExportFinding],
+    author: str | None,
+) -> Response:
+    data = await _read_upload_bounded(file, MAX_UPLOAD_BYTES)
+    try:
+        annotated = await anyio.to_thread.run_sync(
+            lambda: docx_annotate.annotate_docx(data, findings, author=author)
+        )
+    except docx_annotate.DocxAnnotationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    filename = _safe_export_filename(file.filename)
+    return Response(
+        content=annotated.docx_bytes,
+        media_type=docx_annotate.DOCX_CONTENT_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Rumble-Comments-Added": str(annotated.comments_added),
+            "X-Rumble-Comments-Anchored": str(annotated.anchored_count),
+            "X-Rumble-Comments-Fallback": str(annotated.fallback_count),
+        },
+    )
+
+
+@router.post(
+    "/review/export-docx",
+    responses={413: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+)
+async def export_review_docx_direct(
+    file: UploadFile = File(...),
+    findings: str = Form(...),
+    author: str | None = Form(default=None),
+) -> Response:
+    parsed_findings = _parse_export_findings(findings)
+    return await _render_annotated_docx_response(file, parsed_findings, author)
+
+
+@router.post(
+    "/review/{job_id}/export-docx",
+    responses={
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+    },
+)
+async def export_review_job_docx(
+    job_id: str,
+    file: UploadFile = File(...),
+    findings: str | None = Form(default=None),
+    author: str | None = Form(default=None),
+) -> Response:
+    job = await db.get_job(job_id)
+    if not job or job.get("type") != "review":
+        raise HTTPException(status_code=404, detail="review job not found")
+    if findings is not None:
+        parsed_findings = _parse_export_findings(findings)
+    else:
+        if job["status"] != "completed":
+            raise HTTPException(status_code=409, detail="Review job is not completed yet.")
+        try:
+            result_data = json.loads(job["result"] or "{}")
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=502, detail=f"malformed result: {exc}") from exc
+        raw_issues = result_data.get("issues") if isinstance(result_data, dict) else None
+        if not isinstance(raw_issues, list):
+            raw_issues = []
+        allowed_fields = set(ReviewExportFinding.model_fields)
+        parsed_findings = [
+            ReviewExportFinding.model_validate({k: v for k, v in item.items() if k in allowed_fields})
+            for item in raw_issues
+            if isinstance(item, dict)
+        ]
+    return await _render_annotated_docx_response(file, parsed_findings, author)
 
 
 # --- Research ---
