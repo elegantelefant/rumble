@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.228"
+    "version": "0.371.229"
   },
   "paths": {
     "/health": {
@@ -4656,6 +4656,16 @@
               }
             }
           },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Resource not found",
             "content": {
@@ -4745,6 +4755,16 @@
           },
           "409": {
             "description": "Conflicts with the current state of this resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Monthly quota exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -10513,6 +10533,16 @@
           },
           "401": {
             "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Monthly quota exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -26495,7 +26525,7 @@
           "webhooks"
         ],
         "summary": "List Webhook Deliveries",
-        "description": "Delivery history for one subscription, newest first (#1812 P1 item 6).\n\nOrg-visible like the subscription list itself. Payload is REDACTED \u2014 the\nlog row stores the job result, and this surface exposes only\nevent/status/attempt/timestamps (see WebhookDeliveryResponse).",
+        "description": "Delivery history for one subscription, newest first (#1812 P1 item 6).\n\nOrg-admin (or org service key) gated via ``_require_webhook_admin``,\nmatching the rest of the webhook management surface. Payload is REDACTED \u2014\nthe log row stores the job result, and this surface exposes only\nevent/status/attempt/timestamps (see WebhookDeliveryResponse).",
         "operationId": "list_webhook_deliveries",
         "parameters": [
           {
@@ -26544,6 +26574,16 @@
           },
           "401": {
             "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Feature not enabled or insufficient permissions",
             "content": {
               "application/json": {
                 "schema": {
