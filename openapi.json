@@ -3,7 +3,7 @@
   "info": {
     "title": "elefant-api",
     "description": "Legal AI platform API. Provides search, drafting, review, research, citation checking, and conversational AI for legal professionals.",
-    "version": "0.371.229"
+    "version": "0.371.230"
   },
   "paths": {
     "/health": {
@@ -20873,6 +20873,81 @@
         "x-consumer": "fe"
       }
     },
+    "/api/v1/playbooks/{playbook_id}/rules/confirm": {
+      "post": {
+        "tags": [
+          "playbooks"
+        ],
+        "summary": "Confirm Playbook Rule",
+        "description": "Append the exact stored rule after the chat owner confirms it, without AI spend.\n\nThe tenant transaction locks the message and serialises confirmations for\nthis playbook. Rule and confirmed status commit together, making retries\nidempotent. The client cannot supply replacement rule text.",
+        "operationId": "confirm_playbook_rule",
+        "parameters": [
+          {
+            "name": "playbook_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playbook Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybookRuleConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybookRuleConfirmResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "x-stability": "best-effort",
+        "x-consumer": "fe"
+      }
+    },
     "/api/v1/playbooks/{playbook_id}/generate": {
       "post": {
         "tags": [
@@ -38022,6 +38097,9 @@
                   "$ref": "#/components/schemas/ChatMessageEditArtifact"
                 },
                 {
+                  "$ref": "#/components/schemas/ChatMessagePlaybookRuleArtifact"
+                },
+                {
                   "$ref": "#/components/schemas/ChatMessageLegislationScanArtifact"
                 },
                 {
@@ -38037,6 +38115,7 @@
                   "graph_analysis": "#/components/schemas/ChatMessageGraphArtifact",
                   "later_treatment": "#/components/schemas/ChatMessageLaterTreatmentArtifact",
                   "legislation_scan": "#/components/schemas/ChatMessageLegislationScanArtifact",
+                  "playbook_rule": "#/components/schemas/ChatMessagePlaybookRuleArtifact",
                   "tool_steps": "#/components/schemas/ChatMessageStepsArtifact"
                 }
               }
@@ -38563,6 +38642,54 @@
         ],
         "title": "ChatMessageLegislationScanArtifact",
         "description": "Stored scan card; omitted from message_saved until the client supports it."
+      },
+      "ChatMessagePlaybookRuleArtifact": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "playbook_rule",
+            "title": "Kind",
+            "default": "playbook_rule"
+          },
+          "playbookId": {
+            "type": "string",
+            "title": "Playbookid"
+          },
+          "playbookName": {
+            "type": "string",
+            "title": "Playbookname"
+          },
+          "rule": {
+            "type": "string",
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Rule"
+          },
+          "context": {
+            "type": "string",
+            "maxLength": 10000,
+            "title": "Context",
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "confirmed"
+            ],
+            "title": "Status",
+            "default": "pending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "playbookId",
+          "playbookName",
+          "rule"
+        ],
+        "title": "ChatMessagePlaybookRuleArtifact",
+        "description": "A stored rule proposal; only explicit confirmation changes the playbook."
       },
       "ChatMessageRequest": {
         "properties": {
@@ -56965,6 +57092,40 @@
         ],
         "title": "PlaybookResynthesiseResult",
         "description": "Result of a `playbook_resynthesise` job."
+      },
+      "PlaybookRuleConfirmRequest": {
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Messageid"
+          },
+          "proposalIndex": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Proposalindex"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "messageId",
+          "proposalIndex"
+        ],
+        "title": "PlaybookRuleConfirmRequest"
+      },
+      "PlaybookRuleConfirmResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "confirmed",
+            "title": "Status",
+            "default": "confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlaybookRuleConfirmResponse"
       },
       "PlaybookRulesRequest": {
         "properties": {
